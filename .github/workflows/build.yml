@@ -4,7 +4,7 @@ on:
     branches: [main, playing-with-fire]
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   desktop:
     strategy:
@@ -49,7 +49,7 @@ jobs:
         run: rustup update stable --no-self-update
       - name: Test
         working-directory: ${{ runner.os == 'Windows' && format('{0}/pwf', runner.temp) || github.workspace }}
-        run: cargo +stable test --locked
+        run: cargo +stable test --release --locked
       - name: Browser extension tests
         working-directory: ${{ runner.os == 'Windows' && format('{0}/pwf', runner.temp) || github.workspace }}
         run: node extension-test.cjs
@@ -71,6 +71,64 @@ jobs:
           path: ${{ runner.temp }}/pwf/dist/
           if-no-files-found: error
           retention-days: 30
+      - name: Build and verify Windows installer
+        if: runner.os == 'Windows' && github.ref == 'refs/heads/main'
+        working-directory: ${{ runner.temp }}/pwf
+        shell: pwsh
+        run: |
+          $compiler = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+          if (!(Test-Path $compiler)) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE) { throw 'Inno Setup installation failed' }
+          }
+          $script = @'
+          [Setup]
+          AppId=PlayingWithFire
+          AppName=Playing with Fire
+          AppVersion=1.0.BUILDNUMBER
+          DefaultDirName={localappdata}\Programs\PlayingWithFire
+          DisableProgramGroupPage=yes
+          PrivilegesRequired=lowest
+          OutputDir=release
+          OutputBaseFilename=PlayingWithFire-Setup
+          UninstallDisplayIcon={app}\PlayingWithFire.exe
+          ArchitecturesAllowed=x64compatible
+          WizardStyle=modern
+          [Languages]
+          Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
+          Name: "en"; MessagesFile: "compiler:Default.isl"
+          [Files]
+          Source: "dist\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+          [Icons]
+          Name: "{userprograms}\Playing with Fire"; Filename: "{app}\PlayingWithFire.exe"
+          Name: "{userdesktop}\Playing with Fire"; Filename: "{app}\PlayingWithFire.exe"
+          [Run]
+          Filename: "{app}\PlayingWithFire.exe"; Flags: nowait postinstall skipifsilent
+          '@
+          $script.Replace('BUILDNUMBER',$env:GITHUB_RUN_NUMBER) | Set-Content setup.iss -Encoding utf8BOM
+          & $compiler setup.iss
+          if ($LASTEXITCODE) { throw 'Installer compilation failed' }
+          $dir = "$env:RUNNER_TEMP\install-test"
+          $p = Start-Process .\release\PlayingWithFire-Setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=$dir" -Wait -PassThru -WindowStyle Hidden
+          if ($p.ExitCode -ne 0) { throw "Install failed: $($p.ExitCode)" }
+          if ((Get-FileHash "$dir\PlayingWithFire.exe").Hash -ne (Get-FileHash dist/PlayingWithFire.exe).Hash) { throw 'Installed file mismatch' }
+      - name: Publish Windows EXE files
+        if: runner.os == 'Windows' && github.ref == 'refs/heads/main'
+        working-directory: ${{ runner.temp }}/pwf
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $repo = $env:GITHUB_REPOSITORY
+          $head = gh api "repos/$repo/commits/main" --jq .sha
+          if ($LASTEXITCODE) { throw 'Cannot check main' }
+          if ($head -ne $env:GITHUB_SHA) { Write-Host 'Superseded build'; exit 0 }
+          $tag = "windows-$env:GITHUB_RUN_NUMBER-$env:GITHUB_RUN_ATTEMPT"
+          gh release create $tag release/PlayingWithFire-Setup.exe dist/PlayingWithFire.exe -R $repo --target $env:GITHUB_SHA --latest --title "Playing with Fire | Windows x64 #$env:GITHUB_RUN_NUMBER" --notes "Windows 10/11 x64. Установщик — PlayingWithFire-Setup.exe. Голосовой модуль Vosk устанавливается отдельно."
+          if ($LASTEXITCODE) { throw 'Release failed' }
+          $assets = gh api "repos/$repo/releases/latest" --jq '.assets[].browser_download_url'
+          $assets
+          if ($LASTEXITCODE -or !($assets -match "/$tag/PlayingWithFire-Setup.exe$")) { throw 'Missing setup asset' }
       - name: Linux package
         if: runner.os == 'Linux'
         run: |
