@@ -1,0 +1,75 @@
+name: Russian voice module
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/voice.yml'
+      - 'speech-setup.ps1'
+      - 'voice.rs'
+permissions:
+  contents: read
+jobs:
+  speech:
+    runs-on: windows-latest
+    timeout-minutes: 18
+    steps:
+      - name: Prepare Windows checkout outside dotted repository path
+        if: runner.os == 'Windows'
+        working-directory: ${{ runner.temp }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # Node actions start inside GITHUB_WORKSPACE, even with an absolute artifact path.
+          $workspace = $env:GITHUB_WORKSPACE
+          $parent = [IO.Path]::GetDirectoryName($workspace)
+          foreach ($dir in @($parent, $workspace.TrimEnd('.'), $workspace)) {
+            [IO.Directory]::CreateDirectory(('\\?\' + $dir)) | Out-Null
+          }
+          Write-Host "Workspace available for actions: $([IO.Directory]::Exists($workspace))"
+          $src = Join-Path $env:RUNNER_TEMP 'pwf'
+          git init -q $src
+          if ($LASTEXITCODE) { throw 'git init failed' }
+          Set-Location $src
+          git fetch --no-tags --depth=1 "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY.git" $env:GITHUB_SHA
+          if ($LASTEXITCODE) { throw 'git fetch failed' }
+          git checkout -q --detach FETCH_HEAD
+          if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'Unexpected revision' }
+      - name: Install Russian voice assets
+        working-directory: ${{ runner.temp }}/pwf
+        shell: pwsh
+        run: |
+          $env:PWF_OFFLINE = $PWD.Path
+          & ./speech-setup.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'speech installation failed' }
+          Get-ChildItem speech/vosk/*.dll | ForEach-Object { Write-Host $_.Name $_.Length }
+          Get-ChildItem speech/vosk-model-small-ru-0.22 | ForEach-Object { Write-Host $_.Name }
+      - name: Check exact app bindings on a second of silence
+        working-directory: ${{ runner.temp }}/pwf
+        shell: pwsh
+        run: |
+          $probe = @"
+          #![allow(dead_code)]
+          use std::{io,fs,path::{Path,PathBuf},sync::Arc,time::Duration,process::Command};
+          fn error(e:io::Error)->String {e.to_string()}
+          fn quiet(s:&str)->Command {Command::new(s)}
+          fn root()->PathBuf { std::env::current_exe().unwrap().parent().unwrap().to_owned() }
+          include!("voice.rs");
+          fn main() {
+            println!("Root {:?} current {:?} ready {}",speech::data_root(),std::env::current_dir(),speech::ready());
+            if let Err(e)=speech::check(){panic!("Voice check: {}",e)}
+          }
+          "@
+          Set-Content -Path probe.rs -Value $probe -Encoding utf8
+          rustc --edition 2021 probe.rs -o probe.exe
+          if ($LASTEXITCODE) {throw 'Probe failed to compile'}
+          & ./probe.exe
+          if ($LASTEXITCODE) {throw "Vosk error $LASTEXITCODE" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PlayingWithFire-Speech-RU
+          path: |
+            ${{ runner.temp }}/pwf/speech/vosk/
+            ${{ runner.temp }}/pwf/speech/vosk-model-small-ru-0.22/
+          if-no-files-found: error
+          retention-days: 30
+
