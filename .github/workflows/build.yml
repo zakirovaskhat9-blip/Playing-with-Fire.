@@ -1,0 +1,77 @@
+name: Playing with Fire
+on:
+  push:
+    branches: [main, playing-with-fire]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libgl1-mesa-dev libx11-dev libxi-dev libxcursor-dev libxrandr-dev
+      - name: Rust stable
+        run: rustup update stable --no-self-update
+      - name: Test
+        run: cargo +stable test --locked
+      - name: Browser extension tests
+        run: node extension-test.cjs
+      - name: Build
+        run: cargo +stable build --release --locked
+      - name: Windows package
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path dist
+          Copy-Item target/release/playing-with-fire.exe dist/PlayingWithFire.exe
+          Copy-Item Firefox,Chromium,START.txt,PlayingWithFire.ico -Destination dist -Recurse
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: PlayingWithFire-Windows-x64
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Linux package
+        if: runner.os == 'Linux'
+        run: |
+          mkdir dist
+          cp target/release/playing-with-fire dist/
+          cp -r Firefox Chromium START.txt dist/
+          tar -czf PlayingWithFire-linux-x64.tar.gz -C dist .
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: PlayingWithFire-Linux-x64
+          path: PlayingWithFire-linux-x64.tar.gz
+          if-no-files-found: error
+          retention-days: 30
+      - name: Bundle and test Russian speech offline
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:PWF_OFFLINE = $PWD.Path
+          Set-Location dist
+          & ../speech-setup.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Vosk setup failed' }
+          $process = Start-Process -FilePath .\PlayingWithFire.exe -ArgumentList '--check-voice' -Wait -PassThru -WindowStyle Hidden
+          if ($process.ExitCode -ne 0) { throw 'Vosk could not process silence' }
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: PlayingWithFire-Windows-Voice
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30

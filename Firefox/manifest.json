@@ -1,0 +1,39 @@
+{
+  "manifest_version": 3,
+  "name": "Playing with Fire",
+  "version": "1.0.0",
+  "description": "Связь вкладки чата с приложением Playing with Fire на этом компьютере.",
+  "permissions": [
+    "activeTab",
+    "scripting"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1/*"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icon16.png",
+      "32": "icon32.png",
+      "48": "icon48.png",
+      "128": "icon128.png"
+    }
+  },
+  "background": {
+    "scripts": [
+      "bridge.js"
+    ]
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "orbit-link@local.invalid",
+      "strict_min_version": "121.0"
+    }
+  },
+  "icons": {
+    "16": "icon16.png",
+    "32": "icon32.png",
+    "48": "icon48.png",
+    "128": "icon128.png"
+  }
+}
