@@ -246,6 +246,11 @@ mod speech {
             if plausible(&retry) {retry} else {String::from("не удалось разобрать")} ))
     }
     fn clean_command(text: String) -> String {
+        let lower = text.to_lowercase();
+        let text = if (lower.starts_with("откой ") || lower.starts_with("откой,")) &&
+            ["блокнот","калькулятор","калкулятор","браузер","проводник"].iter().any(|name|lower.contains(name)) {
+            format!("Открой{}", &text["откой".len()..])
+        } else { text };
         if text.to_lowercase().starts_with("открой") || text.to_lowercase().starts_with("запусти") {
             text.replace("калкулятор","калькулятор")
         } else { text }

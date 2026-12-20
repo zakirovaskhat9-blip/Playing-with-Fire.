@@ -3,6 +3,7 @@ package pwf;
 import java.nio.file.*;
 import java.util.*;
 import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.minecraft.client.MinecraftClient;
@@ -26,7 +27,9 @@ public final class Coordinates implements ClientModInitializer {
     private static final Path STATE = DIR.resolve("minecraft.state");
     private static final Path REQUEST = DIR.resolve("minecraft.look");
     private KeyBinding toggle;
+    private boolean enabled = true;
     private String session;
+    private String hud = "";
     private int ticks;
     private Object world;
 
@@ -34,6 +37,12 @@ public final class Coordinates implements ClientModInitializer {
         toggle = KeyBindingHelper.registerKeyBinding(new KeyBinding("Playing with Fire: координаты",
             InputUtil.Type.KEYSYM,GLFW.GLFW_KEY_F8,"Playing with Fire"));
         ClientTickEvents.END_CLIENT_TICK.register(this::tick);
+        HudRenderCallback.EVENT.register((canvas,delta) -> {
+            MinecraftClient mc=MinecraftClient.getInstance();
+            if(session!=null && mc.player!=null && mc.world==world && !mc.options.hudHidden && !hud.isEmpty()) {
+                canvas.drawTextWithShadow(mc.textRenderer,hud,6,6,0xFFFFBD80);
+            }
+        });
     }
 
     private static String xyz(Vec3d v) {
@@ -43,12 +52,21 @@ public final class Coordinates implements ClientModInitializer {
         var p = mc.player;
         var level = mc.world;
         if (world != level || p == null) {
+            if(session!=null) try { Files.deleteIfExists(STATE); } catch (Exception ignored) {}
             session = null;
+            hud = "";
             world = level;
         }
         if (p == null || level == null) return;
+        if (enabled && session == null) {
+            session=UUID.randomUUID().toString();
+            ticks=0;
+            p.sendMessage(Text.literal("PWF • координаты доступны на этом ПК. F8 — отключить"),true);
+        }
         while (toggle.wasPressed()) {
-            session = session == null ? UUID.randomUUID().toString() : null;
+            enabled = !enabled;
+            session = enabled ? UUID.randomUUID().toString() : null;
+            hud = "";
             p.sendMessage(Text.literal(session == null ? "PWF • координаты выключены" :
                 "PWF • координаты на этом ПК включены. F8 — выключить"),false);
             ticks = 0;
@@ -73,8 +91,10 @@ public final class Coordinates implements ClientModInitializer {
                 if (old == null || p.squaredDistanceTo(e)<p.squaredDistanceTo(old)) items.put(kind,e);
             }
             StringBuilder s = new StringBuilder(session+" "+(solo?"solo":"server")+"\nself "+xyz(p.getPos())+"\n");
+            hud = "XYZ  "+p.getBlockX()+"  "+p.getBlockY()+"  "+p.getBlockZ();
             if (mc.crosshairTarget instanceof BlockHitResult hit && hit.getType()==HitResult.Type.BLOCK) {
                 var pos = hit.getBlockPos();
+                hud += "   /   "+pos.getX()+"  "+pos.getY()+"  "+pos.getZ();
                 s.append("block ").append(pos.getX()+" "+pos.getY()+" "+pos.getZ()+" ")
                   .append(Registries.BLOCK.getId(level.getBlockState(pos).getBlock())).append('\n');
             }
@@ -99,6 +119,7 @@ public final class Coordinates implements ClientModInitializer {
                 p.sendMessage(Text.literal("PWF • поворот к предмету"),true);
             }
         } catch (Exception err) {
+            enabled=false;
             session=null;
             p.sendMessage(Text.literal("PWF • проверьте доступ к папке PlayingWithFire"),false);
         }

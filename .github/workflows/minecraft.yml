@@ -35,4 +35,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "fabric-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT" PlayingWithFire-Fabric-1.21.1.jar --target "$GITHUB_SHA" --prerelease --title "Minecraft Java 1.21.1 • Fabric" --notes "Fabric Loader 0.16.10+, Fabric API, Java 21. Положите JAR в mods. F8 включает и выключает передачу координат в Playing with Fire на этом ПК. На серверах используйте только с разрешения."
+          gh release create "fabric-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT" PlayingWithFire-Fabric-1.21.1.jar --target "$GITHUB_SHA" --prerelease --title "Minecraft Java 1.21.1 • Fabric" --notes "Fabric Loader 0.16.10+, Fabric API, Java 21. Положите JAR в mods. Координаты включены сразу. F8 отключает отображение и локальный обмен. На серверах используйте только с разрешения."
