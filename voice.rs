@@ -223,10 +223,11 @@ mod speech {
         use std::{io::Write, process::Stdio};
         let audio = wav(pcm)?;
         let d = root().join("whisper");
+        // A non-dash basename keeps the CLI segment callback enabled for stdin.
         let mut child = quiet(d.join("whisper-cli.exe").to_str().ok_or("Путь к Whisper")?)
             .current_dir(&d)
-            .args(["-m","model.bin","-l","auto","-t","4","-nt","-np","-f","-"])
-            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
+            .args(["-m","model.bin","-l","auto","-t","4","-nt","-np","-of","transcript","-f","-"])
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
             .spawn().map_err(error)?;
         let sent = child.stdin.take().ok_or("Нет канала звука")?.write_all(&audio);
         let start = std::time::Instant::now();
@@ -240,9 +241,9 @@ mod speech {
         }
         let out = child.wait_with_output().map_err(error)?;
         sent.map_err(error)?;
-        if !out.status.success() { return Err("Не удалось запустить Whisper".into()); }
+        if !out.status.success() { return Err(format!("Whisper {}: {}",out.status, String::from_utf8_lossy(&out.stderr))); }
         let text = String::from_utf8_lossy(&out.stdout).split_whitespace().collect::<Vec<_>>().join(" ");
-        if text.is_empty() || text.starts_with('[') { return Err("Не разобрал речь".into()); }
+        if text.is_empty() || text.starts_with('[') { return Err(format!("Нет текста: {text} {}",String::from_utf8_lossy(&out.stderr))); }
         Ok(text)
     }
     #[test]

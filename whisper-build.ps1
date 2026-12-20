@@ -12,9 +12,7 @@ Copy-Item whisper-src/LICENSE whisper/LICENSE-whisper.cpp.txt
 curl.exe -fsSL --retry 3 https://raw.githubusercontent.com/openai/whisper/main/LICENSE -o whisper/LICENSE-OpenAI.txt
 if ($LASTEXITCODE) { throw 'Missing license' }
 $model='ggml-small-q5_1.bin'
-$sha = curl.exe -fsSL --retry 3 "https://huggingface.co/ggerganov/whisper.cpp/raw/main/$model"
-if ("$sha" -notmatch 'sha256:([a-f0-9]{64})') { throw 'Missing upstream checksum' }
-$hash = $Matches[1]
+$hash = 'ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb'
 Write-Host "Model SHA256 $hash"
 foreach ($hostName in 'huggingface.co','hf-mirror.com') {
   curl.exe -q -fsSL --proto '=https' --connect-timeout 15 --max-time 300 --retry 2 "https://$hostName/ggerganov/whisper.cpp/resolve/main/$model" -o whisper/model.bin
