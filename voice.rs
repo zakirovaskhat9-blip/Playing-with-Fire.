@@ -310,8 +310,19 @@ mod speech {
             format!("Открой{}", &text["откой".len()..])
         } else { text };
         if text.to_lowercase().starts_with("открой") || text.to_lowercase().starts_with("запусти") {
-            text.replace("калкулятор","калькулятор").replace("колкулятор","калькулятор").replace("колькулятор","калькулятор")
+            text.split_inclusive(|c:char| !c.is_alphabetic()).map(|part| {
+                let word=part.trim_end_matches(|c:char| !c.is_alphabetic());
+                match word.to_lowercase().as_str() {
+                    "калкулятор"|"колкулятор"|"колькулятор" => format!("калькулятор{}", &part[word.len()..]),
+                    _=>part.to_owned(),
+                }
+            }).collect::<String>()
         } else { text }
+    }
+    #[test]
+    fn spoken_app_names() {
+        assert_eq!(clean_command("Открой, пожалуйста, «Калкулятор» и «Блокнот».".into()), "Открой, пожалуйста, «калькулятор» и «Блокнот».");
+        assert_eq!(clean_command("Введи Калкулятор".into()),"Введи Калкулятор");
     }
     fn decode_audio(pcm: &[i16], language: &str) -> Result<String, String> {
         use std::{io::Write, process::Stdio};

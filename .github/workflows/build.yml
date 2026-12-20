@@ -10,12 +10,23 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
+      actions: read
     steps:
+      - name: Restore regression recordings
+        id: recordings
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50653944564
+          name: speech-samples
+          path: samples/
       - name: Generate bilingual audio fixtures
+        if: steps.recordings.outcome != 'success'
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y espeak-ng sox
-          mkdir samples
+          mkdir -p samples
           espeak-ng -v ru -s 135 -w ru.wav 'Открой пожалуйста калькулятор и блокнот'
           espeak-ng -v en-us -s 140 -w en.wav 'Please open the calculator and the browser'
           python3 -m venv speech-env
