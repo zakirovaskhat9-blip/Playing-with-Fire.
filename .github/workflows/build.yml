@@ -94,8 +94,10 @@ jobs:
           Set-Location dist
           & ../speech-setup.ps1
           if ($LASTEXITCODE -ne 0) { throw 'Vosk setup failed' }
-          $process = Start-Process -FilePath .\PlayingWithFire.exe -ArgumentList '--check-voice' -Wait -PassThru -WindowStyle Hidden
-          if ($process.ExitCode -ne 0) { throw 'Vosk could not process silence' }
+          Get-ChildItem speech/vosk/*.dll | Select-Object Name,Length
+          $process = Start-Process -FilePath .\PlayingWithFire.exe -ArgumentList '--check-voice' -Wait -PassThru -WindowStyle Hidden -RedirectStandardError "$env:RUNNER_TEMP/voice.log"
+          Get-Content "$env:RUNNER_TEMP/voice.log" -Encoding UTF8
+          if ($process.ExitCode -ne 0) { throw "Vosk check failed with exit code $($process.ExitCode)" }
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Windows'
         with:
@@ -103,4 +105,5 @@ jobs:
           path: ${{ runner.temp }}/pwf/dist/
           if-no-files-found: error
           retention-days: 30
+
 

@@ -111,7 +111,7 @@ mod speech {
     extern "system" {
         fn LoadLibraryExW(p: *const u16, file: usize, flags: u32) -> usize;
         fn GetProcAddress(h: usize, n: *const u8) -> *const c_void;
-        fn FreeLibrary(h: usize) -> i32;
+
     }
     fn capture(stop: &AtomicBool, background: bool) -> Result<Vec<i16>, String> {
         let mut pcm = vec![0i16; 16000 * 12];
@@ -190,6 +190,17 @@ mod speech {
         }
     }
     fn run_pcm(pcm: &[i16]) -> Result<String, String> {
+        let data = pcm.to_vec();
+        std::thread::Builder::new()
+            .name("vosk".into())
+            .stack_size(16 * 1024 * 1024)
+            .spawn(move || run_large_stack(&data))
+            .map_err(error)?
+            .join()
+            .map_err(|_| "Vosk worker failed")?
+    }
+    fn run_large_stack(pcm: &[i16]) -> Result<String, String> {
+        static LIB: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
         let p: Vec<u16> = data_root()
             .join("speech/vosk/libvosk.dll")
             .as_os_str()
@@ -197,15 +208,23 @@ mod speech {
             .chain([0])
             .collect();
         unsafe {
-            let h = LoadLibraryExW(p.as_ptr(), 0, 0x900);
+            let h = if let Some(h) = LIB.get() {
+                *h
+            } else {
+                let h = LoadLibraryExW(p.as_ptr(), 0, 0x900);
+                if h != 0 {
+                    let _ = LIB.set(h);
+                }
+                h
+            };
             if h == 0 {
                 return Err(format!(
                     "Ошибка загрузки Vosk • {}. Проверьте комплект DLL в speech/vosk.",
                     io::Error::last_os_error()
                 ));
             }
-            let result = recognize(h, &pcm);
-            FreeLibrary(h);
+            let result = recognize(h, pcm);
+
             result
         }
     }
@@ -214,7 +233,7 @@ mod speech {
             ($n:literal,$t:ty) => {{
                 let ptr = GetProcAddress(h, concat!($n, "\0").as_ptr());
                 if ptr.is_null() {
-                    return Err("Неверная версия Vosk".into());
+                    return Err(format!("Missing Vosk function {}", $n));
                 }
                 std::mem::transmute::<*const c_void, $t>(ptr)
             }};
@@ -222,25 +241,24 @@ mod speech {
         let model = fun!("vosk_model_new", extern "C" fn(*const u8) -> usize);
         let new = fun!("vosk_recognizer_new", extern "C" fn(usize, f32) -> usize);
         let accept = fun!(
-            "vosk_recognizer_accept_waveform_s",
-            extern "C" fn(usize, *const i16, i32) -> i32
+            "vosk_recognizer_accept_waveform",
+            extern "C" fn(usize, *const u8, i32) -> i32
         );
         let final_result = fun!(
             "vosk_recognizer_final_result",
             extern "C" fn(usize) -> *const i8
         );
         let free = fun!("vosk_recognizer_free", extern "C" fn(usize));
-        let release = fun!("vosk_model_free", extern "C" fn(usize));
-        let m = model(b"speech/vosk-model-small-ru-0.22\0".as_ptr());
+        static MODEL: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+        let m = *MODEL.get_or_init(|| model(b"speech/vosk-model-small-ru-0.22\0".as_ptr()));
         if m == 0 {
             return Err("Русская модель не загрузилась".into());
         }
         let rec = new(m, 16000.);
         if rec == 0 {
-            release(m);
             return Err("Ошибка распознавания".into());
         }
-        let rc = accept(rec, pcm.as_ptr(), pcm.len() as i32);
+        let rc = accept(rec, pcm.as_ptr().cast(), std::mem::size_of_val(pcm) as i32);
         let raw = final_result(rec);
         let json = if raw.is_null() {
             String::new()
@@ -248,7 +266,10 @@ mod speech {
             CStr::from_ptr(raw).to_string_lossy().into_owned()
         };
         free(rec);
-        release(m);
+
+        if json.is_empty() || !json.contains("\"text\"") {
+            return Err("Invalid Vosk result".into());
+        }
         let t = json
             .split_once("\"text\"")
             .and_then(|(_, v)| v.split('"').nth(1))
