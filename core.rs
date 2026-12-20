@@ -282,6 +282,7 @@ struct App {
     flow: Flow,
     prefs: Preferences,
     apps: Vec<DesktopApp>,
+    alternatives: Vec<DesktopApp>,
     voice: Voice,
     chats: Vec<Chat>,
     idx: usize,
@@ -377,6 +378,7 @@ impl App {
         self.q.clear();
         self.status.clear();
         self.steps.clear();
+        self.alternatives.clear();
         self.flow.refreshed = false;
         self.task.clear();
         self.packet.clear();
@@ -386,7 +388,7 @@ impl App {
         self.chats[self.idx].messages.push(("Вы".into(), q.clone()));
         if let Some(game) = minecraft_request(&q) {
             let reply = minecraft_answer(&game).unwrap_or_else(||
-                "Нет свежих координат. Войдите в мир с модом Playing with Fire для Fabric 1.21.1, нажмите F8 и оставьте игру активной.".into());
+                "Нет свежих координат. Войдите в мир с модом Playing with Fire для Fabric 1.21.1. Координаты включаются автоматически.".into());
             self.chats[self.idx].messages.push(("Minecraft".into(),reply));
             return;
         }
@@ -397,13 +399,46 @@ impl App {
             self.status="Прямое удаление заблокировано. Перетащите личный файл для перемещения в хранилище.".into();
             return;
         }
-        if let Some(packet) = direct(&q, &self.apps).filter(|_| self.mode == 1 || is_launch(&q)) {
-            let label = checked(&packet, &self.apps, false).unwrap().0;
-            let r = run_packet(&packet, &self.apps, false).unwrap_or_else(|e| e);
-            self.chats[self.idx]
-                .messages
-                .push(("Playing with Fire".into(), format!("{label} • {r}")));
+        if let Some(packet)=cursor_packet(&q) {
+            self.mode=1;
+            self.task=q;
+            self.reply("Курсор".into(),bits(&packet));
             return;
+        }
+        if let Some(packets)=launch_sequence(&q,&self.apps) {
+            if let Ok(steps)=packets.iter().map(|b|checked(b,&self.apps,false)).collect::<Result<Vec<_>,_>>() {
+                self.flow.packets=packets;
+                self.list=steps;
+                self.status="Проверьте список приложений".into();
+                return;
+            }
+        }
+        let (explicit,name)=launch_name(&q);
+        if (explicit || self.mode==1 || name=="браузер") && !name.is_empty() {
+            if explicit && name!="браузер" && !self.apps.iter().any(|a|alias(&a.label)==name) {
+                self.apps=catalog();
+            }
+            let found=self.apps.iter().find(|a|alias(&a.label)==name);
+            let result=if name=="браузер" {Some(("Браузер".to_string(),open_browser()))}
+                else {found.map(|a|(a.label.clone(),launch(a)))};
+            if let Some((label,out))=result {
+                let message=match out {
+                    Ok(info)=>format!("{label} • {info}"),
+                    Err(e)=>{
+                        self.alternatives=alternatives(&name,&self.apps);
+                        format!("{label} • {e}")
+                    }
+                };
+                self.chats[self.idx].messages.push(("Playing with Fire".into(),message));
+                return;
+            }
+            if explicit && !q.to_lowercase().contains(" и ") && !q.to_lowercase().contains(" and ") {
+                self.alternatives=alternatives(&name,&self.apps);
+                if !self.alternatives.is_empty() {
+                    self.status="Выберите подходящее приложение".into();
+                    return;
+                }
+            }
         }
         let lower = q.to_lowercase();
         if ["сверни ", "разверни ", "восстанови "].iter().any(|w| lower.starts_with(*w)) {
@@ -472,7 +507,13 @@ impl App {
                 return;
             }
             if t == "11111111" {
-                self.status = "Приложение или действие не найдено".into();
+                let (_,name)=launch_name(&self.task);
+                self.alternatives=alternatives(&name,&self.apps);
+                let help=if self.alternatives.is_empty() {
+                    "Уточните название программы или выберите окно в настройках управления. Для движения мыши напишите «перемести курсор на 500 300»."
+                } else {"Выберите похожее приложение ниже."};
+                if let Some((_,body))=self.chats[self.idx].messages.last_mut(){*body=help.into();}
+                self.status=help.into();
                 return;
             }
             match build_plan(self, t) {
@@ -512,7 +553,7 @@ impl App {
                     }
                     self.q = t;
                     self.status = "Проверьте текст и нажмите Отправить".into();
-                    if (minecraft_request(&self.q).is_some() || action_intent(&self.q)) && !deletion_request(&self.q) && self.list.is_empty() {
+                    if (minecraft_request(&self.q).is_some() || action_intent(&self.q) || cursor_packet(&self.q).is_some() || launch_name(&self.q).1=="браузер") && !deletion_request(&self.q) && self.list.is_empty() {
                         self.submit()
                     }
                 }

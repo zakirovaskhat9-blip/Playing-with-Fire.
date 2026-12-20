@@ -16,8 +16,13 @@ fn alias(t: &str) -> String {
     let s = norm(t);
     match s.as_str() {
         "notepad" => "блокнот",
-        "calculator" => "калькулятор",
-        "browser" => "браузер",
+        "калкулятор" | "колкулятор" | "колькулятор" | "calculator" => "калькулятор",
+        "browser" | "webbrowser" | "defaultbrowser" | "thebrowser" | "thedefaultbrowser" |
+        "браузерпоумолчанию" | "веббраузер" | "интернет" |
+        "броузер" | "мойбраузер" | "интернетбраузер" | "любойбраузер" => "браузер",
+        "эдж" | "майкрософтэдж" => "microsoftedge",
+        "яндексбраузер" | "яндекс" => "yandexbrowser",
+        "опера" => "opera",
         "fileexplorer" => "файлы",
         "settings" => "параметры",
         "edge" => "microsoftedge",
@@ -144,11 +149,21 @@ fn catalog() -> Vec<DesktopApp> {
             path: None,
         })
     }
+    #[cfg(windows)]
+    for key in ["ProgramFiles","ProgramFiles(x86)","LOCALAPPDATA"] {
+        if let Some(base)=std::env::var_os(key) {
+            for (name,path) in browser_paths() {
+                let exe=PathBuf::from(&base).join(path);
+                if exe.is_absolute() && exe.is_file() {
+                    v.push(DesktopApp{ label:name.to_string(), code:String::new(), path:Some(exe) });
+                }
+            }
+        }
+    }
     v.sort_by_key(|a| a.path.is_some());
     let mut used = std::collections::HashSet::new();
     v.retain(|a| used.insert(alias(&a.label)));
-    v.sort_by_key(|a| norm(&a.label));
-    v.truncate(255);
+    v.sort_by_key(|a| (a.path.is_some(), norm(&a.label)));
     v
 }
 #[cfg(windows)]
@@ -167,10 +182,11 @@ fn shell(p: &Path) -> Result<String, String> {
     }
     let f: Vec<u16> = p.as_os_str().encode_wide().chain([0]).collect();
     let z = std::ptr::null();
-    if unsafe { ShellExecuteW(0, z, f.as_ptr(), z, z, 1) } > 32 {
+    let status=unsafe { ShellExecuteW(0, z, f.as_ptr(), z, z, 1) };
+    if status > 32 {
         Ok("Запуск передан Windows".into())
     } else {
-        Err("Windows не открыла приложение".into())
+        Err(format!("Windows отклонила запуск (код {status})"))
     }
 }
 fn launch(a: &DesktopApp) -> Result<String, String> {
@@ -257,35 +273,111 @@ fn run_packet(b: &[u8], apps: &[DesktopApp], search: bool) -> Result<String, Str
         act(&cmd)
     }
 }
-fn direct(q: &str, apps: &[DesktopApp]) -> Option<Vec<u8>> {
-    let t = q.trim().trim_end_matches(['.', '!', '?']).to_lowercase();
-    let mut s = t.as_str();
-    for w in [
-        "пожалуйста ",
-        "open ",
-        "launch ",
-        "открой ",
-        "открыть ",
-        "откройте ",
-        "запусти ",
-        "запустить ",
-        "включи ",
-        "мне ",
-        "пожалуйста ",
-        "приложение ",
-        "программу ",
-    ] {
-        s = s.strip_prefix(w).unwrap_or(s)
-    }
-    for w in [" пожалуйста", " на компьютере", " на пк", " на компе"]
+
+#[cfg(windows)]
+fn browser_paths() -> [(&'static str,&'static str);6] {
+    [
+        ("Microsoft Edge",r"Microsoft\Edge\Application\msedge.exe"),
+        ("Google Chrome",r"Google\Chrome\Application\chrome.exe"),
+        ("Mozilla Firefox",r"Mozilla Firefox\firefox.exe"),
+        ("Brave",r"BraveSoftware\Brave-Browser\Application\brave.exe"),
+        ("Yandex Browser",r"Yandex\YandexBrowser\Application\browser.exe"),
+        ("Opera",r"Programs\Opera\opera.exe"),
+    ]
+}
+fn open_browser() -> Result<String,String> {
+    #[cfg(windows)]
     {
-        s = s.strip_suffix(w).unwrap_or(s)
+        match shell(Path::new("https://www.google.com/")) {
+            Ok(_) => return Ok("Windows приняла запрос на открытие браузера по умолчанию".into()),
+            Err(reason) => {
+                for key in ["ProgramFiles","ProgramFiles(x86)","LOCALAPPDATA"] {
+                    if let Some(base) = std::env::var_os(key) {
+                        for (name,path) in browser_paths() {
+                            let exe=PathBuf::from(&base).join(path);
+                            if exe.is_absolute() && exe.is_file() && shell(&exe).is_ok() {
+                                return Ok(format!("Запасной запуск • {name}"));
+                            }
+                        }
+                    }
+                }
+                Err(format!("{reason}. Проверьте приложение для HTTPS в настройках Windows."))
+            }
+        }
     }
-    let name = alias(s);
-    if let Some(i) = apps.iter().position(|a| alias(&a.label) == name) {
-        return Some(vec![8, i as u8]);
+    #[cfg(not(windows))]
+    {
+        for program in ["xdg-open","firefox","google-chrome","chromium","brave-browser"] {
+            let mut cmd=Command::new(program);
+            cmd.arg("https://www.google.com/");
+            if program=="xdg-open" {
+                if cmd.status().is_ok_and(|s|s.success()) {return Ok("Запрос передан браузеру".into());}
+            } else if cmd.spawn().is_ok() { return Ok(format!("Запуск • {program}")); }
+        }
+        Err("Проверьте браузер по умолчанию и xdg-open".into())
     }
-    None
+}
+fn launch_name(q:&str) -> (bool,String) {
+    let clean=q.trim().trim_end_matches(['.','!','?']).to_lowercase().replace([',','«','»','"'], " ");
+    let mut parts:Vec<_>=clean.split_whitespace().collect();
+    while matches!(parts.first(),Some(&("пожалуйста"|"please"|"можешь"|"можно"|"давай"|"мне"|"/пк"))) { parts.remove(0); }
+    let explicit=matches!(parts.first(),Some(&("открой"|"открыть"|"откройте"|"запусти"|"запустить"|"включи"|"open"|"launch"|"start")));
+    if explicit {parts.remove(0);}
+    while matches!(parts.first(),Some(&("пожалуйста"|"мне"|"приложение"|"программу"|"please"|"the"))) { parts.remove(0); }
+    let mut name=parts.join(" ");
+    for _ in 0..3 {
+        for suffix in [" пожалуйста"," please"," на компьютере"," на пк"," на компе"," сейчас"] {
+            if let Some(rest)=name.strip_suffix(suffix) {name=rest.to_owned();}
+        }
+    }
+    (explicit,alias(&name))
+}
+fn near_name(a:&str,b:&str) -> usize {
+    let mut row:Vec<_>=(0..=b.chars().count()).collect();
+    for (i,c) in a.chars().enumerate() {
+        let mut last=row[0];
+        row[0]=i+1;
+        for (j,d) in b.chars().enumerate() {
+            let old=row[j+1];
+            row[j+1]=(last+usize::from(c!=d)).min(old.min(row[j])+1);
+            last=old;
+        }
+    }
+    *row.last().unwrap()
+}
+fn alternatives(name:&str,apps:&[DesktopApp]) -> Vec<DesktopApp> {
+    let n=name.chars().count();
+    if !(3..=48).contains(&n) {return vec![];}
+    let browser=|s:&str|matches!(s,"браузер"|"googlechrome"|"microsoftedge"|"firefox"|"yandexbrowser"|"brave"|"opera"|"chromium");
+    let mut candidates=vec![];
+    for a in apps {
+        let key=alias(&a.label);
+        if key==name {continue;}
+        let rank=if key.starts_with(name) || norm(&a.label).starts_with(name) {1}
+            else if n>=4 && near_name(name,&key)<=if n>=8 {2} else {1} {2}
+            else if browser(name) && browser(&key) {if key=="браузер"{3}else{4}}
+            else {continue};
+        candidates.push((rank,a));
+    }
+    candidates.sort_by_key(|(score,_)|*score);
+    candidates.into_iter().take(3).map(|(_,a)|a.clone()).collect()
+}
+fn cursor_packet(q:&str)->Option<Vec<u8>> {
+    let t=q.trim().trim_end_matches(['.','!']).to_lowercase().replace(','," ");
+    let v:Vec<_>=t.split_whitespace().collect();
+    match v.as_slice() {
+        ["перемести"|"передвинь"|"подвинь"|"наведи"|"move","курсор"|"мышь"|"мышку"|"mouse"|"cursor",rest @ ..] => {
+            let (x,y)=match rest { [x,y]|["на"|"в"|"to",x,y]=>(*x,*y),_=>return None };
+            compile(&format!("M {x} {y}")).ok()
+        }
+        _=>None,
+    }
+}
+fn direct(q:&str, apps:&[DesktopApp])->Option<Vec<u8>> {
+    let (_,name)=launch_name(q);
+    if name=="браузер" {return Some(vec![7]);}
+    let i=apps.iter().position(|a|alias(&a.label)==name)?;
+    Some(vec![8,u8::try_from(i).ok()?])
 }
 #[test]
 fn binary_transport() {
@@ -358,23 +450,7 @@ fn check_catalog() {
         }
     }
 }
-fn is_launch(q: &str) -> bool {
-    let t = q.trim().to_lowercase();
-    let t = t.strip_prefix("пожалуйста ").unwrap_or(&t);
-    [
-        "open ",
-        "launch ",
-        "открой ",
-        "откройте ",
-        "запусти ",
-        "открыть ",
-        "запустить ",
-        "включи ",
-    ]
-    .iter()
-    .any(|w| t.starts_with(w))
-}
-
+fn is_launch(q:&str)->bool {launch_name(q).0}
 fn deletion_request(q: &str) -> bool {
     q.to_lowercase()
         .split(|c: char| !c.is_alphanumeric())
@@ -459,4 +535,44 @@ fn no_model_shortcut() {
         path: Some("test.lnk".into()),
     };
     assert!(authorize_model(&[8, 0], &[a], "test").is_err());
+}
+
+#[test]
+fn local_launch_recovery() {
+    for s in ["открой браузер", "Браузер!", "Открой, пожалуйста, мне браузер по умолчанию.", "Open the browser", "Запусти веб-браузер на ПК", "/пк открой браузер"] {
+        assert_eq!(direct(s,&[]),Some(vec![7]),"{s}");
+    }
+    assert!(direct("не открывай браузер",&[]).is_none());
+    assert!(direct("открой браузер и блокнот",&[]).is_none());
+    let mut apps:Vec<_>=(0..300).map(|id|DesktopApp{label:format!("App{id}"),code:"".into(),path:None}).collect();
+    apps.push(DesktopApp{label:"Discord".into(),code:"".into(),path:None});
+    assert!(direct("открой discord",&apps).is_none());
+    assert_eq!(alternatives("discrd",&apps)[0].label,"Discord");
+    assert_eq!(cursor_packet("Перемести курсор на 500, 300."),Some(vec![4,244,1,44,1]));
+    assert!(cursor_packet("подвинь мышь на -5 200").is_none());
+}
+
+fn launch_sequence(q:&str,apps:&[DesktopApp])->Option<Vec<Vec<u8>>> {
+    if !is_launch(q) {return None;}
+    let lower=q.to_lowercase().replace(" and "," и ");
+    let pieces:Vec<_>=lower.split(" и ").collect();
+    if !(2..=8).contains(&pieces.len()) {return None;}
+    pieces.into_iter().map(|p|direct(p,apps)).collect()
+}
+#[test]
+fn offline_sequence() {
+    let a=catalog();
+    let packets=launch_sequence("Открой пожалуйста калькулятор и блокнот",&a).unwrap();
+    assert_eq!(packets.len(),2);
+    assert!(launch_sequence("открой браузер и напиши письмо",&a).is_none());
+}
+#[cfg(windows)]
+#[test]
+fn windows_browser_smoke() {
+    if std::env::var("GITHUB_ACTIONS").as_deref()!=Ok("true") {return;}
+    let mut a=App{chats:vec![Chat::default()],q:"Открой браузер".into(),..Default::default()};
+    a.submit();
+    assert!(a.chats[0].messages.last().unwrap().1.contains("приняла запрос") ||
+        a.chats[0].messages.last().unwrap().1.contains("Запасной запуск"));
+    assert!(a.waiting.is_none());
 }

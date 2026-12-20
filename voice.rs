@@ -252,7 +252,7 @@ mod speech {
             format!("Открой{}", &text["откой".len()..])
         } else { text };
         if text.to_lowercase().starts_with("открой") || text.to_lowercase().starts_with("запусти") {
-            text.replace("калкулятор","калькулятор")
+            text.replace("калкулятор","калькулятор").replace("колкулятор","калькулятор").replace("колькулятор","калькулятор")
         } else { text }
     }
     fn decode_audio(pcm: &[i16], language: &str) -> Result<String, String> {

@@ -34,7 +34,7 @@ fn act(s: &str) -> Result<String, String> {
                 return Err("Нет приложения".into());
             }
         }
-        ["browser"] => open("https://www.google.com/").map_err(|e| e.to_string())?,
+        ["browser"] => return open_browser(),
         ["files"] => {
             #[cfg(windows)]
             Command::new("explorer.exe")

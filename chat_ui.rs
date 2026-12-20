@@ -288,6 +288,21 @@ if !self.status.is_empty(){ui.separator();ui.label(&self.status);}
                                 }
                             }
                         });
+                    if !self.alternatives.is_empty() {
+                        let mut choice=None;
+                        ui.horizontal_wrapped(|ui|{
+                            ui.weak("Похожие программы");
+                            for a in &self.alternatives {
+                                if ui.button(&a.label).clicked(){choice=Some(a.clone());}
+                            }
+                        });
+                        if let Some(a)=choice {
+                            let info=launch(&a).unwrap_or_else(|e|e);
+                            self.chats[self.idx].messages.push(("Playing with Fire".into(),format!("{} • {info}",a.label)));
+                            self.alternatives.clear();
+                            self.status.clear();
+                        }
+                    }
                     if !self.list.is_empty() {
                         self.plan_ui(ui)
                     }
