@@ -155,7 +155,7 @@ if p.background&&ui.button("Свернуть").clicked(){ctx.send_viewport_cmd(e
 if ui.add_enabled(ready,egui::Button::new("Очистить локальный чат")).clicked(){self.chats[self.idx].messages.clear();self.q.clear();self.status.clear()}
 ui.small("История в выбранном сервисе останется на месте.");
 },
-_=>{ui.strong("Управление компьютером");ui.label("Напишите «открой блокнот» или начните сложное поручение с /пк. Для поиска напишите «найди …».");
+_=>{ui.strong("Управление компьютером");ui.label("Напишите «открой блокнот» или начните сложное поручение с /пк. Для поиска напишите «найди в интернете …». Можно указать несколько окон, например «сверни блокнот и разверни телеграм».");
 ui.add_enabled_ui(ready,|ui|{ui.checkbox(&mut self.mouse,"Разрешить перемещение курсора");self.tools_ui(ui);
 ui.collapsing("Запуск приложений",|ui|{if ui.button("Обновить список").clicked(){self.apps=catalog()}
 for a in &self.apps{if ui.button(&a.label).clicked(){self.status=launch(a).unwrap_or_else(|e|e)}}});});
@@ -205,7 +205,8 @@ if !self.status.is_empty(){ui.separator();ui.label(&self.status);}
         } else {
             "Playing with Fire"
         };
-        if ctx.input(|i| i.viewport().title.as_deref() != Some(title)) {
+        if self.mic_title != (active || self.voice.record) {
+            self.mic_title = active || self.voice.record;
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.into()))
         }
         if self.desk.copy {

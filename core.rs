@@ -275,6 +275,7 @@ struct Chat {
 }
 #[derive(Default)]
 struct App {
+    mic_title: bool,
     desk: Desk,
     section: usize,
     flow: Flow,
@@ -393,12 +394,18 @@ impl App {
                 .push(("Playing with Fire".into(), format!("{label} • {r}")));
             return;
         }
-        if self.mode == 1 && q.to_lowercase().starts_with("найди ") {
-            let search = if q.to_lowercase().starts_with("найди ") {
-                q.split_once(' ').unwrap().1
-            } else {
-                &q
-            };
+        let lower = q.to_lowercase();
+        if ["сверни ", "разверни ", "восстанови "].iter().any(|w| lower.starts_with(*w)) {
+            if let Some((targets, labels, packets)) = window_batch(&q, &win::windows()) {
+                self.flow.batch_targets = targets;
+                self.list = labels;
+                self.flow.packets = packets;
+                self.status = "Проверьте выбранные окна".into();
+                return;
+            }
+        }
+        if self.mode == 1 && (lower.starts_with("найди в интернете ") || lower.starts_with("найди в сети ")) {
+            let search = q.split_whitespace().skip(3).collect::<Vec<_>>().join(" ");
             let mut packet = vec![6];
             packet.extend(search.bytes());
             match checked(&packet, &self.apps, true) {
@@ -430,6 +437,14 @@ impl App {
         let t = t.trim();
         self.chats[self.idx].messages.push((n, t.to_owned()));
         if self.mode == 1 {
+            if let Some(question) = t.strip_prefix("ВОПРОС:") {
+                if let Some((_, body)) = self.chats[self.idx].messages.last_mut() {
+                    *body = question.trim().to_owned();
+                }
+                self.q = format!("{} — ", self.task);
+                self.status = "Дополните задачу и отправьте снова".into();
+                return;
+            }
             if t == "00000000" {
                 self.status = "Готово".into();
                 return;
@@ -475,7 +490,7 @@ impl App {
                     }
                     self.q = t;
                     self.status = "Проверьте текст и нажмите Отправить".into();
-                    if is_launch(&self.q) && direct(&self.q, &self.apps).is_some() {
+                    if action_intent(&self.q) && !deletion_request(&self.q) && self.list.is_empty() {
                         self.submit()
                     }
                 }
