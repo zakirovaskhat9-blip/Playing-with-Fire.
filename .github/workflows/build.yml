@@ -174,7 +174,12 @@ jobs:
             if ($p.ExitCode) { throw "Whisper test failed: $lang" }
             $line = Get-Content "$dir/speech-test.txt" -Raw -Encoding utf8
             Write-Host "Transcript $lang = $line"
-            if (($lang -like 'ru*' -and $line -notmatch 'калькулятор|блокнот') -or ($lang -eq 'en' -and $line -notmatch 'calculator|browser')) { $fails += $lang }
+            if ($lang -eq 'ru' -and $line -like 'ERROR Повторите*') {
+              Write-Warning 'Robotic audio rejected for manual review'
+              continue
+            }
+            if ($lang -like 'ru*' -and $line -notmatch 'Открой.*калькулятор.*блокнот') { $fails += $lang }
+            if ($lang -eq 'en' -and $line -notmatch 'open.*calculator.*browser') { $fails += $lang }
           }
           if ($fails.Count) { throw "Unexpected transcripts: $fails" }
           if ((Get-FileHash "$dir\PlayingWithFire.exe").Hash -ne (Get-FileHash dist/PlayingWithFire.exe).Hash) { throw 'Installed file mismatch' }

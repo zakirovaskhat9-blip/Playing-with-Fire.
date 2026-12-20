@@ -10,6 +10,7 @@ fn source_name(i: usize) -> &'static str {
 }
 fn action_intent(q: &str) -> bool {
     let t = q.trim().to_lowercase();
+    let t = t.replace(", ", " ");
     let s = t.strip_prefix("пожалуйста ").unwrap_or(&t);
     s.starts_with("/пк ")
         || is_launch(s)
@@ -17,7 +18,8 @@ fn action_intent(q: &str) -> bool {
         || s.split_whitespace().next().is_some_and(|w| {
             matches!(
                 w,
-                "поменяй"
+                "введи" | "набери" | "напечатай" | "type" | "dictate" | "наведи" | "прокрути" | "click" | "press"
+                    | "поменяй"
                     | "измени"
                     | "настрой"
                     | "разверни"
@@ -162,7 +164,7 @@ if ui.add_enabled(ready,egui::Button::new("Очистить локальный �
 ui.small("История в выбранном сервисе останется на месте.");
 },
 _=>{ui.strong("Управление компьютером");ui.label("Напишите «открой блокнот» или начните сложное поручение с /пк. Для поиска напишите «найди в интернете …». Можно указать несколько окон, например «сверни блокнот и разверни телеграм».");
-ui.add_enabled_ui(ready,|ui|{ui.checkbox(&mut self.mouse,"Разрешить перемещение курсора");self.tools_ui(ui);
+ui.add_enabled_ui(ready,|ui|{ui.checkbox(&mut self.mouse,"Разрешить движение и подтверждённые клики");self.tools_ui(ui);
 ui.collapsing("Запуск приложений",|ui|{if ui.button("Обновить список").clicked(){self.apps=catalog()}
 for a in &self.apps{if ui.button(&a.label).clicked(){self.status=launch(a).unwrap_or_else(|e|e)}}});});
 }}

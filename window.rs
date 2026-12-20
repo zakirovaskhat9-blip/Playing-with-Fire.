@@ -96,7 +96,7 @@ struct Control {
     name: String,
     rid: String,
 }
-fn inspect(target: &Target, action: Option<&Control>) -> Outcome<Vec<Control>> {
+fn inspect(target: &Target, action: Option<&Control>, op: u8, input: &str) -> Outcome<Vec<Control>> {
     win::valid(target)?;
     let mut c = quiet("powershell.exe");
     c.args([
@@ -107,6 +107,8 @@ fn inspect(target: &Target, action: Option<&Control>) -> Outcome<Vec<Control>> {
     ])
     .env("ORBIT_WINDOW", target.handle.to_string())
     .env("ORBIT_PID", target.pid.to_string())
+    .env("ORBIT_OP", op.to_string())
+    .env("ORBIT_TEXT", input)
     .env("ORBIT_ID", "")
     .env("ORBIT_NAME", "")
     .env("ORBIT_KIND", "");
@@ -116,6 +118,8 @@ fn inspect(target: &Target, action: Option<&Control>) -> Outcome<Vec<Control>> {
             .env("ORBIT_KIND", &ctrl.kind);
     }
     let out = c.output().map_err(error)?;
+    if out.status.code() == Some(5) { return Err("Нет прямого действия".into()); }
+    if out.status.code() == Some(4) { return Err("Не удалось подтвердить фокус или положение курсора. Ввод отменён.".into()); }
     if !out.status.success() {
         return Err("Окно изменилось или элемент недоступен. Обновите список.".into());
     }

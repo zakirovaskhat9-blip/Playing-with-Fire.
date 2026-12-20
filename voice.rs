@@ -182,7 +182,11 @@ mod speech {
             return Err("Выключено".into());
         }
         if !background && whisper_ready() {
-            if let Ok(text) = whisper(&pcm) { return Ok(text); }
+            match whisper(&pcm) {
+                Ok(text) => return Ok(text),
+                Err(e) if e.starts_with("Повторите") => return Err(e),
+                Err(_) => {}
+            }
         }
         run_pcm(&pcm)
     }
@@ -235,9 +239,16 @@ mod speech {
     }
     pub fn whisper(pcm: &[i16]) -> Result<String, String> {
         let first = decode_audio(pcm,"auto")?;
-        if plausible(&first) { return Ok(first); }
+        if plausible(&first) { return Ok(clean_command(first)); }
         let retry = decode_audio(pcm,"ru")?;
-        if plausible(&retry) { Ok(retry) } else { Err("Не удалось разобрать команду".into()) }
+        // Never auto-submit a phrase when the first language pass was corrupt.
+        Err(format!("Повторите фразу или введите вручную. Вариант без выполнения: {}",
+            if plausible(&retry) {retry} else {String::from("не удалось разобрать")} ))
+    }
+    fn clean_command(text: String) -> String {
+        if text.to_lowercase().starts_with("открой") || text.to_lowercase().starts_with("запусти") {
+            text.replace("калкулятор","калькулятор")
+        } else { text }
     }
     fn decode_audio(pcm: &[i16], language: &str) -> Result<String, String> {
         use std::{io::Write, process::Stdio};

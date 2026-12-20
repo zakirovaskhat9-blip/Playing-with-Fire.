@@ -366,6 +366,9 @@ impl App {
     }
     fn submit(&mut self) {
         let q = self.q.trim().to_string();
+        let q = if q.to_lowercase().starts_with("открой, ") || q.to_lowercase().starts_with("запусти, ") {
+            q.replace(", ", " ")
+        } else { q };
         if q.is_empty() || self.busy() || !self.list.is_empty() {
             return;
         }
@@ -373,6 +376,7 @@ impl App {
         self.q.clear();
         self.status.clear();
         self.steps.clear();
+        self.flow.refreshed = false;
         self.task.clear();
         self.packet.clear();
         self.flow.packets.clear();
@@ -426,6 +430,17 @@ impl App {
             return;
         }
         self.task = q.trim_start_matches("/пк ").to_string();
+        if dictation(&self.task).is_some() && self.flow.target.is_some() && self.flow.share {
+            let mut fields = self.flow.controls.iter().enumerate()
+                .filter(|(_,ctrl)| matches!(ctrl.kind.as_str(),"Edit"|"Document"));
+            if let Some((id,_)) = fields.next() {
+                if fields.next().is_none() {
+                    let packet=bits(&[21,id as u8]);
+                    self.reply("Диктовка".into(),packet);
+                    return;
+                }
+            }
+        }
         self.dispatch()
     }
     fn reply(&mut self, n: String, t: String) {
