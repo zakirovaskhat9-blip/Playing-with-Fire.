@@ -150,7 +150,7 @@ mod speech {
         }
         fn finish(mut self) -> Result<Vec<i16>,String> {
             if self.samples.len()<3200 {return Err("Речь не обнаружена. Проверьте микрофон Windows и повторите.".into());}
-            let trim=self.quiet.saturating_sub(12)*320;
+            let trim=self.quiet.saturating_sub(20)*320;
             self.samples.truncate(self.samples.len().saturating_sub(trim));
             Ok(self.samples)
         }
@@ -318,11 +318,21 @@ mod speech {
         let audio = wav(pcm)?;
         let d = root().join("whisper");
         // A non-dash basename keeps the CLI segment callback enabled for stdin.
+        let threads=std::thread::available_parallelism().map_or(2,|n|n.get().min(4)).to_string();
         let mut child = quiet(d.join("whisper-cli.exe").to_str().ok_or("Путь к Whisper")?)
             .current_dir(&d)
-            .args(["-m","model.bin","-l",language,"-t","4","-nt","-np","-of","transcript","-f","-"])
+            .args(["-m","model.bin","-l",language,"-t",&threads,"-bs","3","-bo","1","-nf","-nt","-np","-of","transcript","-f","-"])
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
             .spawn().map_err(error)?;
+        // Drain both streams while the recognizer runs. Windows pipes may fill before exit.
+        let mut stdout=child.stdout.take().ok_or("Нет канала ответа")?;
+        let reader=std::thread::spawn(move || {
+            use std::io::Read;
+            let mut buf=Vec::new();
+            stdout.read_to_end(&mut buf).map(|_|buf)
+        });
+        let mut stderr=child.stderr.take().ok_or("Нет канала диагностики")?;
+        let log=std::thread::spawn(move || std::io::copy(&mut stderr,&mut std::io::sink()));
         let sent = child.stdin.take().ok_or("Нет канала звука")?.write_all(&audio);
         let start = std::time::Instant::now();
         while child.try_wait().map_err(error)?.is_none() {
@@ -333,11 +343,13 @@ mod speech {
             }
             std::thread::sleep(Duration::from_millis(40));
         }
-        let out = child.wait_with_output().map_err(error)?;
+        let status=child.wait().map_err(error)?;
+        let bytes=reader.join().map_err(|_|"Сбой чтения Whisper")?.map_err(error)?;
+        let _=log.join();
         sent.map_err(error)?;
-        if !out.status.success() { return Err(format!("Whisper {}: {}",out.status, String::from_utf8_lossy(&out.stderr))); }
-        let text = String::from_utf8_lossy(&out.stdout).split_whitespace().collect::<Vec<_>>().join(" ");
-        if text.is_empty() || text.starts_with('[') { return Err(format!("Нет текста: {text} {}",String::from_utf8_lossy(&out.stderr))); }
+        if !status.success() { return Err(format!("Whisper {status}")); }
+        let text = String::from_utf8_lossy(&bytes).split_whitespace().collect::<Vec<_>>().join(" ");
+        if text.is_empty() || text.starts_with('[') { return Err("Повторите фразу. Речь не распознана.".into()); }
         Ok(text)
     }
     #[test]
