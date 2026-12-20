@@ -219,14 +219,34 @@ mod speech {
         for &x in pcm { b.extend((((x as f32 - mean)*gain) as i16).to_le_bytes()); }
         Ok(b)
     }
+    fn plausible(text: &str) -> bool {
+        let letters = text.chars().filter(|c| c.is_alphabetic()).count();
+        let supported = text.chars().filter(|c| c.is_ascii_alphabetic() || ('А'..='я').contains(c) || matches!(*c, 'ё'|'Ё')).count();
+        let tokens: Vec<_> = text.split_whitespace().collect();
+        (letters == 0 && text.chars().any(|c| c.is_ascii_digit()) || supported * 5 >= letters * 4 && letters > 0)
+            && !tokens.windows(4).any(|s| s.iter().all(|w| w == &s[0]))
+    }
+    #[test]
+    fn reject_repeated_output() {
+        assert!(!plausible("ḍ ḍ ḍ ḍ ḍ ḍ"));
+        assert!(!plausible("да да да да да"));
+        assert!(plausible("Открой Microsoft Edge"));
+        assert!(plausible("Open the calculator"));
+    }
     pub fn whisper(pcm: &[i16]) -> Result<String, String> {
+        let first = decode_audio(pcm,"auto")?;
+        if plausible(&first) { return Ok(first); }
+        let retry = decode_audio(pcm,"ru")?;
+        if plausible(&retry) { Ok(retry) } else { Err("Не удалось разобрать команду".into()) }
+    }
+    fn decode_audio(pcm: &[i16], language: &str) -> Result<String, String> {
         use std::{io::Write, process::Stdio};
         let audio = wav(pcm)?;
         let d = root().join("whisper");
         // A non-dash basename keeps the CLI segment callback enabled for stdin.
         let mut child = quiet(d.join("whisper-cli.exe").to_str().ok_or("Путь к Whisper")?)
             .current_dir(&d)
-            .args(["-m","model.bin","-l","auto","-t","4","-nt","-np","-of","transcript","-f","-"])
+            .args(["-m","model.bin","-l",language,"-t","4","-nt","-np","-of","transcript","-f","-"])
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
             .spawn().map_err(error)?;
         let sent = child.stdin.take().ok_or("Нет канала звука")?.write_all(&audio);
