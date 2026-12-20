@@ -99,14 +99,11 @@ impl App {
                         }
                     }
                     ui.separator();
-                    if ui.button("Подключить через код").clicked() {
-                        self.pick = 0;
+                    if ui.button("Подключить браузер").clicked() {
+                        self.pick=0;
                         self.open_settings(0);
-                        let link = self.link.lock().unwrap();
-                        if link.tab.is_empty() && !link.code.is_empty() {
-                            ui.ctx().copy_text(link.code.clone());
-                            self.status = "Код скопирован • вставьте в расширение (Ctrl+V)".into();
-                        }
+                        self.link.lock().unwrap().arm();
+                        self.status.clear();
                         ui.close()
                     }
                 });
@@ -124,17 +121,44 @@ egui::ScrollArea::vertical().id_salt("prefs-body").max_height((ctx.content_rect(
 ui.add_space(6.);
 match self.section{
 0=>{
-ui.strong("Подключение через код");
-ui.label("Откройте отдельный чат в браузере и установите расширение из архива. Вставьте код в расширение, не в переписку.");
+ui.strong("Браузер • без ключа API");
 let mut link=self.link.lock().unwrap();
-if link.online(){ui.label(format!("Подключено • {}",link.tab));}else if link.tab.is_empty(){
-ui.horizontal_wrapped(|ui|{
-if ui.button(RichText::new(&link.code).monospace()).on_hover_text("Скопировать код").clicked(){ctx.copy_text(link.code.clone());self.status="Код скопирован".into()}
-if ui.button("Скопировать код").clicked(){ctx.copy_text(link.code.clone());self.status="Код скопирован".into()}
-});
-}else{ui.label("Вкладка не отвечает. Сбросьте подключение и повторите.");}
-if ui.add_enabled(ready,egui::Button::new("Новый код")).clicked(){link.reset();ctx.copy_text(link.code.clone());self.status="Код скопирован • вставьте в расширение (Ctrl+V)".into()}
-if link.tab.is_empty() && self.status.starts_with("Код скопирован"){ui.weak("Скопировано • Ctrl+V в расширении");}
+if link.online(){
+    ui.label(format!("Подключено • {}",link.tab));
+    if ui.add_enabled(ready,egui::Button::new("Отключить")).clicked(){link.reset();self.status.clear();}
+}else{
+    ui.label("1. Откройте отдельный чат ChatGPT, Gemini или DeepSeek.");
+    ui.label("2. Нажмите значок пламени в расширениях браузера → «Подключить вкладку». Вставлять код в чат не нужно.");
+    if link.pairing_seconds()>0 {
+        ui.strong(format!("Ожидаю вкладку • {} с",link.pairing_seconds()));
+        if ui.button("Отменить подключение").clicked(){link.reset();}
+    }else if ui.add_enabled(ready,egui::Button::new("Подключить без кода")).clicked(){
+        link.arm();self.pick=0;self.status.clear();
+    }
+    ui.collapsing("Как установить расширение",|ui|{
+        ui.label("Chrome или Edge → Расширения → Управление расширениями → Режим разработчика → Загрузить распакованное расширение. Выберите папку Chromium. Если расширение уже установлено, обновите его и перезагрузите вкладку чата.");
+        if ui.button("Открыть папку Chromium").clicked(){
+            let folder=root().join("Chromium");
+            if let Some(path)=folder.to_str(){let _=open(path);}
+        }
+        ui.label("Firefox → about:debugging → Этот Firefox → Загрузить временное дополнение → Firefox/manifest.json.");
+        if ui.button("Открыть папку Firefox").clicked(){
+            let folder=root().join("Firefox");
+            if let Some(path)=folder.to_str(){let _=open(path);}
+        }
+    });
+    ui.collapsing("Подключение по коду вручную",|ui|{
+        ui.label("Значок пламени → Ввести код вручную → Ctrl+V → Подключить вкладку.");
+        if link.tab.is_empty(){
+            ui.horizontal_wrapped(|ui|{
+                ui.monospace(&link.code);
+                if ui.button("Скопировать код").clicked(){self.status=pairing_clipboard(ctx,&link.code);}
+            });
+        }
+        if ui.add_enabled(ready,egui::Button::new("Новый код")).clicked(){link.reset();self.status=pairing_clipboard(ctx,&link.code);}
+        if !self.status.is_empty(){ui.label(&self.status);}
+    });
+}
 drop(link);
 ui.horizontal_wrapped(|ui|{ui.hyperlink_to("ChatGPT","https://chatgpt.com/");ui.hyperlink_to("Gemini","https://gemini.google.com/app");ui.hyperlink_to("DeepSeek","https://chat.deepseek.com/");});
 ui.separator();ui.strong("Приложение ChatGPT");ui.label("Выберите его в списке источников. Запрос скопируется. Вставьте его в ChatGPT и верните ответ в это окно. Автоматический обмен доступен через расширение браузера.");
@@ -374,7 +398,7 @@ if !self.status.is_empty(){ui.separator();ui.label(&self.status);}
                                             self.prefs.muted.fetch_xor(true, Ordering::SeqCst);
                                         }
                                     } else if self.voice.record {
-                                        if ui.button("Распознать").clicked() {
+                                        if self.voice.phase.load(Ordering::Acquire)<2 && ui.button("Завершить").clicked() {
                                             self.voice.stop.store(true, Ordering::SeqCst)
                                         }
                                         if ui.button("Отменить").clicked() {
@@ -389,9 +413,11 @@ if !self.status.is_empty(){ui.separator();ui.label(&self.status);}
                                             self.voice.stop = Arc::new(AtomicBool::new(false));
                                             self.voice.record = true;
                                             let stop = self.voice.stop.clone();
-                                            self.status = "Слушаю до 12 секунд…".into();
+                                            self.voice.phase=Arc::new(std::sync::atomic::AtomicU8::new(0));
+                                            let phase=self.voice.phase.clone();
+                                            self.status = "Жду начала речи…".into();
                                             self.voice.job = Some(std::thread::spawn(move || {
-                                                speech::listen_once(stop)
+                                                speech::listen_once(stop,phase)
                                             }))
                                         } else {
                                             self.open_settings(1)
@@ -489,4 +515,70 @@ fn missing_browser_preserves_input() {
     assert_eq!(a.q, "Как дела?");
     assert!(a.prefs.settings);
     assert!(a.chats[0].messages.is_empty());
+}
+
+fn pairing_clipboard(ctx:&egui::Context,code:&str)->String {
+    if code.len()!=16 || !code.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return "Запросите новый код".into();
+    }
+    #[cfg(not(windows))]
+    {ctx.copy_text(code.to_owned()); "Код передан в буфер обмена".into()}
+    #[cfg(windows)]
+    {
+        let _=ctx;
+        #[link(name="user32")]
+        extern "system" {
+            fn OpenClipboard(hwnd:usize)->i32;
+            fn GetActiveWindow()->usize;
+            fn EmptyClipboard()->i32;
+            fn CloseClipboard()->i32;
+            fn SetClipboardData(format:u32,block:usize)->usize;
+            fn GetClipboardData(format:u32)->usize;
+        }
+        #[link(name="kernel32")]
+        extern "system" {
+            fn GlobalAlloc(flags:u32,size:usize)->usize;
+            fn GlobalLock(block:usize)->*mut u16;
+            fn GlobalUnlock(block:usize)->i32;
+            fn GlobalFree(block:usize)->usize;
+        }
+        let wide:Vec<_>=code.encode_utf16().chain([0]).collect();
+        unsafe {
+            let hwnd=GetActiveWindow();
+            if hwnd!=0 {
+                for _ in 0..5 {
+                    if OpenClipboard(hwnd)==0 {
+                        std::thread::sleep(Duration::from_millis(8));
+                        continue;
+                    }
+                    let mem=GlobalAlloc(2,wide.len()*2);
+                    let mut transferred=false;
+                    let mut ok=false;
+                    if mem!=0 {
+                        let p=GlobalLock(mem);
+                        if !p.is_null() {
+                            std::ptr::copy_nonoverlapping(wide.as_ptr(),p,wide.len());
+                            GlobalUnlock(mem);
+                            transferred=EmptyClipboard()!=0 && SetClipboardData(13,mem)!=0;
+                            if transferred {
+                                let actual=GetClipboardData(13);
+                                if actual!=0 {
+                                    let q=GlobalLock(actual);
+                                    if !q.is_null() {
+                                        ok=std::slice::from_raw_parts(q,wide.len())==wide.as_slice();
+                                        GlobalUnlock(actual);
+                                    }
+                                }
+                            }
+                        }
+                        if !transferred { GlobalFree(mem); }
+                    }
+                    CloseClipboard();
+                    if ok {return "Код скопирован и проверен • Ctrl+V в расширении".into();}
+                    break;
+                }
+            }
+        }
+        "Не удалось записать код в буфер. Нажмите «Подключить без кода».".into()
+    }
 }

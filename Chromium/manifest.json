@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Playing with Fire",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Связь вкладки чата с приложением Playing with Fire на этом компьютере.",
   "permissions": [
     "activeTab",

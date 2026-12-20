@@ -18,3 +18,19 @@ assert(clicked);assert.equal(written,'test');assert.equal(replied,key+'\n'+sourc
 }
 })();
 
+
+;(async()=>{
+ for(const dir of ['Firefox','Chromium']){
+  for(const manual of [true,false]){
+   let sent;
+   let elements={'#pair':{},'#stop':{},'#state':{},details:{open:manual},input:{value:manual?'0123456789abcdef':'Playing with Fire'}};
+   const browser={tabs:{query:async()=>[{id:3,url:'https://chatgpt.com/'}],sendMessage:async(id,data)=>{sent=data;return 'OK'}},scripting:{executeScript:async()=>{}}};
+   vm.runInNewContext(fs.readFileSync(dir+'/popup.js','utf8'),{browser,URL,document:{querySelector:s=>elements[s]}});
+   await elements['#pair'].onclick();
+   assert.equal(sent.code,manual?'0123456789abcdef':'@auto');
+   assert.equal(sent.source,'ChatGPT');
+   assert.equal(elements['#state'].textContent,'OK');
+  }
+  console.log(dir+' pairing modes OK');
+ }
+})()

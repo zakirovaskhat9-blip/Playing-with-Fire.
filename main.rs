@@ -178,7 +178,7 @@ fn main() -> eframe::Result {
         let input = std::env::args_os().nth(2).expect("PCM fixture");
         let bytes = fs::read(input).expect("read PCM");
         let samples = bytes.chunks_exact(2).map(|p| i16::from_le_bytes([p[0],p[1]])).collect::<Vec<_>>();
-        let result = speech::whisper(&samples).unwrap_or_else(|e| format!("ERROR {e}"));
+        let result = speech::segment(&samples).and_then(|audio|speech::whisper(&audio)).unwrap_or_else(|e| format!("ERROR {e}"));
         fs::write(root().join("speech-test.txt"),result).expect("write test result");
         return Ok(());
     }

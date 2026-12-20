@@ -4,6 +4,7 @@ struct Voice {
     job: Option<std::thread::JoinHandle<Result<String, String>>>,
     stop: Arc<AtomicBool>,
     record: bool,
+    phase: Arc<std::sync::atomic::AtomicU8>,
 }
 #[cfg(windows)]
 mod speech {
@@ -117,67 +118,124 @@ mod speech {
         fn GetProcAddress(h: usize, n: *const u8) -> *const c_void;
 
     }
-    fn capture(stop: &AtomicBool, background: bool) -> Result<Vec<i16>, String> {
-        let mut pcm = vec![0i16; 16000 * 12];
-        let mut h = 0;
-        let f = Format {
-            tag: 1,
-            channels: 1,
-            rate: 16000,
-            per_sec: 32000,
-            align: 2,
-            bits: 16,
-            extra: 0,
-        };
-        let mut b = Header {
-            data: pcm.as_mut_ptr(),
-            len: (pcm.len() * 2) as u32,
-            used: 0,
-            user: 0,
-            flags: 0,
-            loops: 0,
-            next: 0,
-            reserved: 0,
-        };
-        let sz = std::mem::size_of::<Header>() as u32;
-        unsafe {
-            let err = waveInOpen(&mut h, u32::MAX, &f, 0, 0, 0);
-            if err != 0 {
-                return Err(format!("Микрофон недоступен ({err}). Проверьте устройство по умолчанию и разрешение микрофона для настольных приложений."));
-            }
-            let prepared = waveInPrepareHeader(h, &mut b, sz) == 0;
-            let ok = prepared && waveInAddBuffer(h, &mut b, sz) == 0 && waveInStart(h) == 0;
-            if ok {
-                for _ in 0..(if background { 70 } else { 240 }) {
-                    if stop.load(Ordering::Relaxed) {
-                        break;
-                    }
-                    std::thread::sleep(Duration::from_millis(50))
+    // 20 ms frames, 300 ms pre-roll, 900 ms of trailing silence.
+    #[derive(Default)]
+    struct Gate {
+        history: std::collections::VecDeque<i16>,
+        samples: Vec<i16>,
+        floor: f32,
+        hits: usize,
+        quiet: usize,
+    }
+    impl Gate {
+        fn feed(&mut self, frame: &[i16]) -> bool {
+            if frame.is_empty() { return false; }
+            let mean = frame.iter().map(|&s|s as f32).sum::<f32>() / frame.len() as f32;
+            let rms = (frame.iter().map(|&s|(s as f32-mean).powi(2)).sum::<f32>()/frame.len() as f32).sqrt();
+            if self.samples.is_empty() {
+                self.history.extend(frame.iter().copied());
+                while self.history.len()>4800 {self.history.pop_front();}
+                if rms > (self.floor * 2.8).max(85.) {
+                    self.hits+=1;
+                } else {
+                    self.floor=0.92*self.floor+0.08*rms;
+                    self.hits=self.hits.saturating_sub(1);
                 }
+                if self.hits>=4 { self.samples.extend(self.history.drain(..)); }
+            } else {
+                self.samples.extend_from_slice(frame);
+                if rms > (self.floor*1.9).max(55.) { self.quiet=0; } else { self.quiet+=1; }
+            }
+            self.quiet>=45 || self.samples.len()>=16000*29
+        }
+        fn finish(mut self) -> Result<Vec<i16>,String> {
+            if self.samples.len()<3200 {return Err("Речь не обнаружена. Проверьте микрофон Windows и повторите.".into());}
+            let trim=self.quiet.saturating_sub(12)*320;
+            self.samples.truncate(self.samples.len().saturating_sub(trim));
+            Ok(self.samples)
+        }
+    }
+    #[test]
+    fn speech_boundaries() {
+        let silence=[0i16;320];
+        let tone=[800i16,-800].repeat(160);
+        let mut g=Gate::default();
+        for _ in 0..250 {assert!(!g.feed(&silence));}
+        g.feed(&tone);
+        for _ in 0..25 {g.feed(&silence);}
+        assert!(g.samples.is_empty());
+        for _ in 0..30 {assert!(!g.feed(&tone));}
+        for _ in 0..22 {assert!(!g.feed(&silence));}
+        for _ in 0..25 {assert!(!g.feed(&tone));}
+        for _ in 0..44 {assert!(!g.feed(&silence));}
+        assert!(g.feed(&silence));
+        let result=g.finish().unwrap();
+        assert_eq!(result.iter().filter(|s| **s!=0).count(),55*320);
+        assert!(result.len()<16000*3);
+        assert!(Gate::default().finish().is_err());
+    }
+    pub fn segment(pcm:&[i16])->Result<Vec<i16>,String>{
+        let mut gate=Gate::default();
+        for frame in pcm.chunks(320) { if gate.feed(frame){break;} }
+        gate.finish()
+    }
+    fn capture(stop: &AtomicBool, background: bool, phase:&std::sync::atomic::AtomicU8) -> Result<Vec<i16>, String> {
+        let mut gate=Gate::default();
+        let mut h=0;
+        let f=Format {tag:1,channels:1,rate:16000,per_sec:32000,align:2,bits:16,extra:0};
+        let sz=std::mem::size_of::<Header>() as u32;
+        // Buffers and their headers stay allocated until waveInReset returns them.
+        let mut blocks=Box::new([[0i16;320];12]);
+        let mut headers:Vec<Header>=blocks.iter_mut().map(|block|Header{
+            data:block.as_mut_ptr(),len:640,used:0,user:0,flags:0,loops:0,next:0,reserved:0
+        }).collect();
+        let mut prepared=0;
+        let mut code=0;
+        unsafe {
+            let err=waveInOpen(&mut h,u32::MAX,&f,0,0,0);
+            if err!=0 {return Err(format!("Микрофон недоступен ({err}). Проверьте разрешение и устройство ввода Windows."));}
+            let ptr=headers.as_mut_ptr();
+            for i in 0..headers.len() {
+                code=waveInPrepareHeader(h,ptr.add(i),sz);
+                if code!=0 {break;}
+                prepared+=1;
+                code=waveInAddBuffer(h,ptr.add(i),sz);
+                if code!=0 {break;}
+            }
+            if code==0 {code=waveInStart(h);}
+            let start=std::time::Instant::now();
+            let mut index=0;
+            while code==0 && !stop.load(Ordering::Acquire) {
+                if start.elapsed().as_secs()>=50 || (gate.samples.is_empty() && start.elapsed().as_secs()>=if background {5}else{20}) {break;}
+                let p=ptr.add(index);
+                if std::ptr::read_volatile(std::ptr::addr_of!((*p).flags)) & 1 == 0 {
+                    std::thread::sleep(Duration::from_millis(5));
+                    continue;
+                }
+                let used=std::ptr::read_volatile(std::ptr::addr_of!((*p).used)) as usize/2;
+                let frame=std::slice::from_raw_parts((*p).data,used.min(320));
+                if gate.feed(frame){break;}
+                if !gate.samples.is_empty(){phase.store(1,Ordering::Release);}
+                (*p).used=0;
+                code=waveInAddBuffer(h,p,sz);
+                index=(index+1)%headers.len();
             }
             waveInReset(h);
-            if prepared {
-                waveInUnprepareHeader(h, &mut b, sz);
-            }
+            for i in 0..prepared {waveInUnprepareHeader(h,ptr.add(i),sz);}
             waveInClose(h);
-            if !ok {
-                return Err("Ошибка записи. Проверьте микрофон.".into());
-            }
         }
-        pcm.truncate(b.used as usize / 2);
-        if pcm.len() < 3200 || pcm.iter().all(|v| v.unsigned_abs() < 70) {
-            return Err("Нет звука. Проверьте громкость и выбранный микрофон.".into());
-        }
-        Ok(pcm)
+        phase.store(2,Ordering::Release);
+        if code!=0 {return Err(format!("Ошибка записи микрофона ({code})"));}
+        gate.finish()
     }
-    pub fn listen_once(stop: Arc<AtomicBool>) -> Result<String, String> {
-        listen_inner(stop, false)
+    pub fn listen_once(stop: Arc<AtomicBool>, phase:Arc<std::sync::atomic::AtomicU8>) -> Result<String, String> {
+        listen_inner(stop, false, &phase)
     }
     pub fn listen_background(stop: Arc<AtomicBool>) -> Result<String, String> {
-        listen_inner(stop, true)
+        listen_inner(stop, true, &std::sync::atomic::AtomicU8::new(0))
     }
-    fn listen_inner(stop: Arc<AtomicBool>, background: bool) -> Result<String, String> {
-        let pcm = capture(&stop, background)?;
+    fn listen_inner(stop: Arc<AtomicBool>, background: bool, phase:&std::sync::atomic::AtomicU8) -> Result<String, String> {
+        let pcm = capture(&stop, background,phase)?;
         if background && stop.load(Ordering::SeqCst) {
             return Err("Выключено".into());
         }

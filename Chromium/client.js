@@ -46,7 +46,7 @@
  (async()=>{
  if(m.stop){version++;if(session)await call('stop',session);session='';return 'Отключено'}
  const key=await call('pair',m.code+'\n'+m.source);
- if(!/^[a-f0-9]{32}$/.test(key))return 'Запустите Playing with Fire и скопируйте новый код. Проверьте разрешение на 127.0.0.1.';
+ if(!/^[a-f0-9]{32}$/.test(key))return 'В приложении выберите «Подключить браузер», затем повторите в течение 2 минут. Проверьте разрешение на 127.0.0.1.';
  session=key+'\n'+m.source;loop(++version).catch(()=>{});return 'Подключено • '+m.source;
  })().then(reply).catch(e=>reply(e.message));return true
  });

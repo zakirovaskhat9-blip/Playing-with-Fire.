@@ -16,6 +16,7 @@ fn nonce() -> String {
 }
 #[derive(Default)]
 struct Link {
+    armed: Option<Instant>,
     code: String,
     tab: String,
     seen: Option<Instant>,
@@ -31,6 +32,15 @@ impl Link {
             ..Default::default()
         }
     }
+    fn arm(&mut self) {
+        if !self.online() {
+            self.reset();
+            self.armed = Some(Instant::now());
+        }
+    }
+    fn pairing_seconds(&self) -> u64 {
+        self.armed.map_or(0, |time| 120u64.saturating_sub(time.elapsed().as_secs()))
+    }
     fn online(&self) -> bool {
         self.seen.is_some_and(|s| s.elapsed().as_secs() < 8)
     }
@@ -39,13 +49,15 @@ impl Link {
         let key = fields.next().unwrap_or("");
         let tab = fields.next().unwrap_or("");
         let body = fields.next().unwrap_or("");
-        if key.is_empty() || key != self.code || tab.is_empty() {
+        let automatic = path=="/pair" && key=="@auto" && self.tab.is_empty() && self.pairing_seconds()>0;
+        if key.is_empty() || (!automatic && key != self.code) || tab.is_empty() {
             return "DENIED".into();
         }
         if path == "/pair"
             && self.tab.is_empty()
             && matches!(tab, "Gemini" | "ChatGPT" | "DeepSeek")
         {
+            self.armed = None;
             self.tab = tab.into();
             self.code = nonce() + &nonce();
             self.seen = Some(Instant::now());
@@ -83,6 +95,7 @@ fn serve(mut c: TcpStream, l: &Shared) -> io::Result<()> {
     if !line.starts_with("POST ") {
         return Ok(());
     }
+    let mut extension_origin=false;
     let (mut size, mut host, mut custom) = (0usize, false, false);
     for _ in 0..48 {
         let mut h = String::new();
@@ -90,6 +103,9 @@ fn serve(mut c: TcpStream, l: &Shared) -> io::Result<()> {
         let h = h.trim().to_ascii_lowercase();
         if h.is_empty() {
             break;
+        }
+        if h.starts_with("origin: chrome-extension://") || h.starts_with("origin: moz-extension://") {
+            extension_origin=true;
         }
         if h == "host: 127.0.0.1:18765" {
             host = true
@@ -106,6 +122,7 @@ fn serve(mut c: TcpStream, l: &Shared) -> io::Result<()> {
     }
     let mut b = vec![0; size];
     r.read_exact(&mut b)?;
+    if b.starts_with(b"@auto\n") && !extension_origin { return Ok(()); }
     let reply = l.lock().unwrap().route(path, &String::from_utf8_lossy(&b));
     write!(c,"HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",reply.len(),reply)
 }
@@ -338,7 +355,8 @@ impl App {
                 if self.steps.is_empty() {
                     self.chats[self.idx].messages.pop();
                 }
-                self.status = "Подключите вкладку через расширение Playing with Fire".into();
+                if l.pairing_seconds()==0 {l.arm();}
+                self.status = "В браузере нажмите значок пламени → Подключить вкладку".into();
                 return;
             }
             l.id = nonce();
@@ -536,6 +554,13 @@ impl App {
         }
     }
     fn poll(&mut self) {
+        if self.voice.record {
+            self.status=match self.voice.phase.load(Ordering::Acquire) {
+                0=>"Жду начала речи…",
+                1=>"Слушаю • пауза завершит запись",
+                _=>"Распознаю речь…",
+            }.into();
+        }
         if self.voice.job.as_ref().is_some_and(|j| j.is_finished()) {
             let r = self
                 .voice
@@ -553,7 +578,8 @@ impl App {
                     }
                     self.q = t;
                     self.status = "Проверьте текст и нажмите Отправить".into();
-                    if (minecraft_request(&self.q).is_some() || action_intent(&self.q) || cursor_packet(&self.q).is_some() || launch_name(&self.q).1=="браузер") && !deletion_request(&self.q) && self.list.is_empty() {
+                    let connected=self.pick==0 && self.link.lock().unwrap().online();
+                    if (connected || minecraft_request(&self.q).is_some() || action_intent(&self.q) || cursor_packet(&self.q).is_some() || launch_name(&self.q).1=="браузер") && !deletion_request(&self.q) && self.list.is_empty() {
                         self.submit()
                     }
                 }
@@ -606,4 +632,46 @@ fn chatgpt_roundtrip() {
     l.route("/stop", &data);
     assert!(!l.online());
     assert_eq!(l.route("/poll", &data), "DENIED");
+}
+
+#[test]
+fn one_time_browser_pairing() {
+    let mut l=Link::default();
+    l.reset();
+    let m="@auto\nChatGPT";
+    assert_eq!(l.route("/pair",m),"DENIED");
+    l.arm();
+    assert_eq!(l.route("/poll",m),"DENIED");
+    assert_eq!(l.route("/pair","@auto\nOther"),"DENIED");
+    assert_eq!(l.route("/pair",m).len(),32);
+    assert_eq!(l.route("/pair",m),"DENIED");
+    let session=l.code.clone();
+    l.arm();
+    assert_eq!(session,l.code);
+    l.reset();
+    l.armed=Some(Instant::now()-Duration::from_secs(121));
+    assert_eq!(l.route("/pair",m),"DENIED");
+}
+
+#[test]
+fn extension_handshake() {
+    let l=Arc::new(Mutex::new(Link::default()));
+    l.lock().unwrap().arm();
+    for origin in ["https://example.org","chrome-extension://example","moz-extension://example"] {
+        let listener=TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr=listener.local_addr().unwrap();
+        let state=l.clone();
+        let worker=std::thread::spawn(move ||serve(listener.accept().unwrap().0,&state));
+        let mut client=TcpStream::connect(addr).unwrap();
+        let body="@auto\nChatGPT";
+        write!(client,"POST /pair HTTP/1.1\r\nHost: 127.0.0.1:18765\r\nOrigin: {origin}\r\nX-Orbit: 1\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+        let mut data=String::new();
+        client.read_to_string(&mut data).unwrap();
+        worker.join().unwrap().unwrap();
+        if origin.starts_with("https:") {assert!(data.is_empty());} else {
+            assert_eq!(data.split_once("\r\n\r\n").unwrap().1.len(),32);
+            let mut link=l.lock().unwrap();
+            link.reset();link.arm();
+        }
+    }
 }
