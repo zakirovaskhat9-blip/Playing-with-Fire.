@@ -15,22 +15,49 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        if: runner.os == 'Linux'
         with:
           persist-credentials: false
+      - name: Prepare Windows checkout outside dotted repository path
+        if: runner.os == 'Windows'
+        working-directory: ${{ runner.temp }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # Node actions start inside GITHUB_WORKSPACE, even with an absolute artifact path.
+          $workspace = $env:GITHUB_WORKSPACE
+          $parent = [IO.Path]::GetDirectoryName($workspace)
+          foreach ($dir in @($parent, $workspace.TrimEnd('.'), $workspace)) {
+            [IO.Directory]::CreateDirectory(('\\?\' + $dir)) | Out-Null
+          }
+          Write-Host "Workspace available for actions: $([IO.Directory]::Exists($workspace))"
+          $src = Join-Path $env:RUNNER_TEMP 'pwf'
+          git init -q $src
+          if ($LASTEXITCODE) { throw 'git init failed' }
+          Set-Location $src
+          git fetch --no-tags --depth=1 "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY.git" $env:GITHUB_SHA
+          if ($LASTEXITCODE) { throw 'git fetch failed' }
+          git checkout -q --detach FETCH_HEAD
+          if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'Unexpected revision' }
       - name: Linux libraries
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libgl1-mesa-dev libx11-dev libxi-dev libxcursor-dev libxrandr-dev
       - name: Rust stable
+        working-directory: ${{ runner.os == 'Windows' && format('{0}/pwf', runner.temp) || github.workspace }}
         run: rustup update stable --no-self-update
       - name: Test
+        working-directory: ${{ runner.os == 'Windows' && format('{0}/pwf', runner.temp) || github.workspace }}
         run: cargo +stable test --locked
       - name: Browser extension tests
+        working-directory: ${{ runner.os == 'Windows' && format('{0}/pwf', runner.temp) || github.workspace }}
         run: node extension-test.cjs
       - name: Build
+        working-directory: ${{ runner.os == 'Windows' && format('{0}/pwf', runner.temp) || github.workspace }}
         run: cargo +stable build --release --locked
       - name: Windows package
+        working-directory: ${{ runner.os == 'Windows' && format('{0}/pwf', runner.temp) || github.workspace }}
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -41,7 +68,7 @@ jobs:
         if: runner.os == 'Windows'
         with:
           name: PlayingWithFire-Windows-x64
-          path: dist/
+          path: ${{ runner.temp }}/pwf/dist/
           if-no-files-found: error
           retention-days: 30
       - name: Linux package
@@ -59,6 +86,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
       - name: Bundle and test Russian speech offline
+        working-directory: ${{ runner.os == 'Windows' && format('{0}/pwf', runner.temp) || github.workspace }}
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -72,6 +100,7 @@ jobs:
         if: runner.os == 'Windows'
         with:
           name: PlayingWithFire-Windows-Voice
-          path: dist/
+          path: ${{ runner.temp }}/pwf/dist/
           if-no-files-found: error
           retention-days: 30
+
