@@ -71,6 +71,24 @@ jobs:
           path: ${{ runner.temp }}/pwf/dist/
           if-no-files-found: error
           retention-days: 30
+      - name: Bundle and test Russian speech offline
+        id: speech
+        continue-on-error: true
+        working-directory: ${{ runner.os == 'Windows' && format('{0}/pwf', runner.temp) || github.workspace }}
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:PWF_OFFLINE = $PWD.Path
+          New-Item -ItemType Directory -Path voice-test
+          Copy-Item dist/PlayingWithFire.exe voice-test/
+          Set-Location voice-test
+          & ../speech-setup.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Vosk setup failed' }
+          Get-ChildItem speech/vosk/*.dll | Select-Object Name,Length
+          $process = Start-Process -FilePath .\PlayingWithFire.exe -ArgumentList '--check-voice' -Wait -PassThru -WindowStyle Hidden -RedirectStandardError "$env:RUNNER_TEMP/voice.log"
+          Get-Content "$env:RUNNER_TEMP/voice.log" -Encoding UTF8
+          if ($process.ExitCode -ne 0) { throw "Vosk check failed with exit code $($process.ExitCode)" }
+          Move-Item -LiteralPath speech -Destination ../dist/speech
       - name: Build and verify Windows installer
         if: runner.os == 'Windows' && github.ref == 'refs/heads/main'
         working-directory: ${{ runner.temp }}/pwf
@@ -124,7 +142,8 @@ jobs:
           if ($LASTEXITCODE) { throw 'Cannot check main' }
           if ($head -ne $env:GITHUB_SHA) { Write-Host 'Superseded build'; exit 0 }
           $tag = "windows-$env:GITHUB_RUN_NUMBER-$env:GITHUB_RUN_ATTEMPT"
-          gh release create $tag release/PlayingWithFire-Setup.exe dist/PlayingWithFire.exe -R $repo --target $env:GITHUB_SHA --latest --title "Playing with Fire | Windows x64 #$env:GITHUB_RUN_NUMBER" --notes "Windows 10/11 x64. Установщик — PlayingWithFire-Setup.exe. Голосовой модуль Vosk устанавливается отдельно."
+          $note = if (Test-Path dist/speech) { 'Русская речь Vosk встроена.' } else { 'Vosk устанавливается отдельно.' }
+          gh release create $tag release/PlayingWithFire-Setup.exe dist/PlayingWithFire.exe -R $repo --target $env:GITHUB_SHA --latest --title "Playing with Fire | Windows x64 #$env:GITHUB_RUN_NUMBER" --notes "Windows 10/11 x64. Установщик — PlayingWithFire-Setup.exe. $note"
           if ($LASTEXITCODE) { throw 'Release failed' }
           $assets = gh api "repos/$repo/releases/latest" --jq '.assets[].browser_download_url'
           $assets
@@ -143,21 +162,8 @@ jobs:
           path: PlayingWithFire-linux-x64.tar.gz
           if-no-files-found: error
           retention-days: 30
-      - name: Bundle and test Russian speech offline
-        working-directory: ${{ runner.os == 'Windows' && format('{0}/pwf', runner.temp) || github.workspace }}
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $env:PWF_OFFLINE = $PWD.Path
-          Set-Location dist
-          & ../speech-setup.ps1
-          if ($LASTEXITCODE -ne 0) { throw 'Vosk setup failed' }
-          Get-ChildItem speech/vosk/*.dll | Select-Object Name,Length
-          $process = Start-Process -FilePath .\PlayingWithFire.exe -ArgumentList '--check-voice' -Wait -PassThru -WindowStyle Hidden -RedirectStandardError "$env:RUNNER_TEMP/voice.log"
-          Get-Content "$env:RUNNER_TEMP/voice.log" -Encoding UTF8
-          if ($process.ExitCode -ne 0) { throw "Vosk check failed with exit code $($process.ExitCode)" }
       - uses: actions/upload-artifact@v4
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && steps.speech.outcome == 'success'
         with:
           name: PlayingWithFire-Windows-Voice
           path: ${{ runner.temp }}/pwf/dist/

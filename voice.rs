@@ -201,31 +201,35 @@ mod speech {
     }
     fn run_large_stack(pcm: &[i16]) -> Result<String, String> {
         static LIB: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-        let p: Vec<u16> = data_root()
-            .join("speech/vosk/libvosk.dll")
-            .as_os_str()
-            .encode_wide()
-            .chain([0])
-            .collect();
+        let folder = data_root().join("speech").join("vosk");
         unsafe {
             let h = if let Some(h) = LIB.get() {
                 *h
             } else {
-                let h = LoadLibraryExW(p.as_ptr(), 0, 0x900);
-                if h != 0 {
-                    let _ = LIB.set(h);
+                let mut module = 0;
+                for name in [
+                    "libwinpthread-1.dll",
+                    "libgcc_s_seh-1.dll",
+                    "libstdc++-6.dll",
+                    "libvosk.dll",
+                ] {
+                    let file = folder.join(name);
+                    if !file.is_file() {
+                        return Err(format!("Нет файла {}", file.display()));
+                    }
+                    let wide: Vec<u16> = file.as_os_str().encode_wide().chain([0]).collect();
+                    module = LoadLibraryExW(wide.as_ptr(), 0, 0x900);
+                    if module == 0 {
+                        return Err(format!(
+                            "Не загружается {name} • {}",
+                            io::Error::last_os_error()
+                        ));
+                    }
                 }
-                h
+                let _ = LIB.set(module);
+                module
             };
-            if h == 0 {
-                return Err(format!(
-                    "Ошибка загрузки Vosk • {}. Проверьте комплект DLL в speech/vosk.",
-                    io::Error::last_os_error()
-                ));
-            }
-            let result = recognize(h, pcm);
-
-            result
+            recognize(h, pcm)
         }
     }
     unsafe fn recognize(h: usize, pcm: &[i16]) -> Result<String, String> {
