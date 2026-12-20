@@ -1,0 +1,14 @@
+/target/
+/dist/
+/models/
+/speech/
+/orbit-theme.txt
+*.exe
+*.log
+*.b64
+*.whl
+*.zip
+.env*
+*.wav
+*.pcm
+*.gguf
