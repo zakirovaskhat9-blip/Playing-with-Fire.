@@ -22,6 +22,9 @@ mod speech {
     fn complete(p: &Path) -> bool {
         [
             "vosk/libvosk.dll",
+            "vosk-model-small-en-us-0.15/am/final.mdl",
+            "vosk-model-small-en-us-0.15/graph/Gr.fst",
+            "vosk-model-small-en-us-0.15/graph/HCLr.fst",
             "vosk-model-small-ru-0.22/am/final.mdl",
             "vosk-model-small-ru-0.22/conf/model.conf",
             "vosk-model-small-ru-0.22/graph/HCLr.fst",
@@ -55,6 +58,7 @@ mod speech {
                 "storage" | "activate" => "Запись в LocalAppData",
                 "pypi" => "Получение списка файлов PyPI",
                 "engine" => "Загрузка Vosk",
+                "english" => "Загрузка английской модели",
                 "model" => "Загрузка русской модели",
                 "checksum" => "Проверка SHA-256",
                 "extract" => "Распаковка",
@@ -229,10 +233,68 @@ mod speech {
                 let _ = LIB.set(module);
                 module
             };
-            recognize(h, pcm)
+            let mut tokens = recognize(h, pcm, false)?;
+            tokens.extend(recognize(h, pcm, true)?);
+            let text = combine(tokens);
+            if text.is_empty() { Err("Не разобрал речь. Повторите команду.".into()) }
+            else { Ok(text) }
         }
     }
-    unsafe fn recognize(h: usize, pcm: &[i16]) -> Result<String, String> {
+
+    #[derive(Clone)]
+    struct Word {
+        start: f32, end: f32, conf: f32, en: bool, text: String,
+    }
+    fn words(json: &str, en: bool) -> Vec<Word> {
+        json.split('{').filter_map(|obj| {
+            let obj = obj.split_once('}')?.0;
+            let value = |key: &str| obj.split_once(key)?.1.split_once(':').map(|(_, v)| v.trim_start());
+            let number = |key: &str| value(key)?.split(',').next()?.trim().parse::<f32>().ok();
+            let text = value("\"word\"")?.strip_prefix('"')?.split('"').next()?.to_owned();
+            let start = number("\"start\"")?;
+            let end = number("\"end\"")?;
+            let conf = number("\"conf\"")?;
+            (end > start && !text.is_empty()).then_some(Word {start, end, conf, en, text})
+        }).collect()
+    }
+    // Choose non-overlapping words, penalizing isolated switches of language.
+    fn combine(mut all: Vec<Word>) -> String {
+        all.sort_by(|a,b| a.end.total_cmp(&b.end));
+        let mut paths: Vec<(f32, Option<usize>)> = vec![];
+        let mut best = None;
+        let mut high = 0.0;
+        for (i,w) in all.iter().enumerate() {
+            let mut score = 0.0;
+            let mut prev = None;
+            for (j,p) in all[..i].iter().enumerate() {
+                if p.end > w.start + 0.045 { continue; }
+                let s = paths[j].0 - if p.en == w.en { 0.0 } else { 0.09 };
+                if s > score { score = s; prev = Some(j); }
+            }
+            let bonus = match w.text.as_str() {
+                "open"|"launch"|"открой"|"запусти"|"сверни"|"разверни" if w.start < 1.5 => 0.14,
+                "microsoft"|"edge"|"chrome"|"telegram"|"discord"|"firefox"|"google"|"steam" => 0.11,
+                _ => 0.0,
+            };
+            score += (w.end-w.start) * (0.05 + w.conf) + bonus*w.conf;
+            paths.push((score,prev));
+            if score > high { best = Some(i); high = score; }
+        }
+        let mut result = vec![];
+        while let Some(i) = best {
+            result.push(all[i].text.as_str());
+            best = paths[i].1;
+        }
+        result.reverse();
+        result.join(" ")
+    }
+    #[test]
+    fn mixed_speech() {
+        let mut tokens = words(r#"{"result":[{"conf":1,"start":0,"end":0.5,"word":"открой"},{"conf":0.4,"start":0.5,"end":1,"word":"стим"}]}"#,false);
+        tokens.extend(words(r#"{"result":[{"conf":0.3,"start":0,"end":0.5,"word":"a"},{"conf":1,"start":0.5,"end":1,"word":"steam"}]}"#,true));
+        assert_eq!(combine(tokens), "открой steam");
+    }
+    unsafe fn recognize(h: usize, pcm: &[i16], en: bool) -> Result<Vec<Word>, String> {
         macro_rules! fun {
             ($n:literal,$t:ty) => {{
                 let ptr = GetProcAddress(h, concat!($n, "\0").as_ptr());
@@ -253,15 +315,20 @@ mod speech {
             extern "C" fn(usize) -> *const i8
         );
         let free = fun!("vosk_recognizer_free", extern "C" fn(usize));
+        let set_words = fun!("vosk_recognizer_set_words", extern "C" fn(usize, i32));
+        static EN: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
         static MODEL: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-        let m = *MODEL.get_or_init(|| model(b"speech/vosk-model-small-ru-0.22\0".as_ptr()));
+        let m = if en {
+            *EN.get_or_init(|| model(b"speech/vosk-model-small-en-us-0.15\0".as_ptr()))
+        } else { *MODEL.get_or_init(|| model(b"speech/vosk-model-small-ru-0.22\0".as_ptr())) };
         if m == 0 {
-            return Err("Русская модель не загрузилась".into());
+            return Err(String::from(if en { "Не загрузилась английская модель" } else { "Не загрузилась русская модель" }));
         }
         let rec = new(m, 16000.);
         if rec == 0 {
             return Err("Ошибка распознавания".into());
         }
+        set_words(rec, 1);
         let rc = accept(rec, pcm.as_ptr().cast(), std::mem::size_of_val(pcm) as i32);
         let raw = final_result(rec);
         let json = if raw.is_null() {
@@ -274,18 +341,7 @@ mod speech {
         if json.is_empty() || !json.contains("\"text\"") {
             return Err("Invalid Vosk result".into());
         }
-        let t = json
-            .split_once("\"text\"")
-            .and_then(|(_, v)| v.split('"').nth(1))
-            .unwrap_or("")
-            .trim();
-        if rc < 0 {
-            return Err("Ошибка обработки звука Vosk".into());
-        }
-        if t.is_empty() {
-            Err("Не разобрал речь. Повторите команду.".into())
-        } else {
-            Ok(t.into())
-        }
+        if rc < 0 { return Err("Ошибка обработки звука Vosk".into()); }
+        Ok(words(&json, en))
     }
 }

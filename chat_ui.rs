@@ -142,7 +142,7 @@ if ui.add_enabled(ready,egui::Button::new("Загрузить")).clicked(){let n
 #[cfg(windows)]{
 ui.strong("Распознавание речи");
 let installed=speech::ready();
-ui.label(if installed{"Русская модель Vosk установлена"}else{"Нужны движок Vosk и русская модель. В сборке Windows-Voice они уже есть."});
+ui.label(if installed{"Vosk установлен • Русский + English"}else{"Установите Vosk для русского и английского языков."});
 if !installed&&ui.add_enabled(ready,egui::Button::new("Установить Vosk")).clicked(){self.voice.stop.store(false,Ordering::SeqCst);self.status="Загружаю и проверяю файлы Vosk…".into();self.voice.job=Some(std::thread::spawn(speech::install))}
 ui.separator();let p=&mut self.prefs;
 if ui.add_enabled(!self.voice.record&&installed,egui::Checkbox::new(&mut p.background,"Фоновый режим")).changed(){p.epoch.fetch_add(1,Ordering::SeqCst);p.muted.store(true,Ordering::SeqCst);p.enabled.store(p.background,Ordering::SeqCst);p.notice.clear();if p.background&&p.events.is_none(){background_thread(p,ctx.clone())}}

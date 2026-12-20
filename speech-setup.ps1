@@ -35,21 +35,28 @@ try {
  $zip=Join-Path $stageDir 'ru.zip'
  Get-VoiceFile 'https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip' $zip
  }
+ $stage='english'
+ $en=Join-Path $env:PWF_OFFLINE 'vosk-model-small-en-us-0.15.zip'
+ if(!(Test-Path -LiteralPath $en)){
+  $en=Join-Path $stageDir 'en.zip'
+  Get-VoiceFile 'https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip' $en
+ }
  $stage='extract'
  Add-Type -AssemblyName System.IO.Compression.FileSystem
  [IO.Compression.ZipFile]::ExtractToDirectory($archive,$stageDir)
  [IO.Compression.ZipFile]::ExtractToDirectory($zip,$stageDir)
+ [IO.Compression.ZipFile]::ExtractToDirectory($en,$stageDir)
  $stage='validate'
- foreach($file in @('vosk/libvosk.dll','vosk-model-small-ru-0.22/am/final.mdl','vosk-model-small-ru-0.22/conf/model.conf','vosk-model-small-ru-0.22/graph/HCLr.fst','vosk-model-small-ru-0.22/graph/Gr.fst')){
+ foreach($file in @('vosk-model-small-en-us-0.15/am/final.mdl','vosk-model-small-en-us-0.15/graph/Gr.fst','vosk-model-small-en-us-0.15/graph/HCLr.fst','vosk/libvosk.dll','vosk-model-small-ru-0.22/am/final.mdl','vosk-model-small-ru-0.22/conf/model.conf','vosk-model-small-ru-0.22/graph/HCLr.fst','vosk-model-small-ru-0.22/graph/Gr.fst')){
  if(!(Test-Path -LiteralPath (Join-Path $stageDir $file) -PathType Leaf)){throw "Missing $file"}
  }
  $stage='activate'
- foreach($folder in @('vosk','vosk-model-small-ru-0.22')){
+ foreach($folder in @('vosk','vosk-model-small-ru-0.22','vosk-model-small-en-us-0.15')){
  $dest=Join-Path $base $folder
  if(Test-Path -LiteralPath $dest){Rename-Item -LiteralPath $dest -NewName ($folder+'-previous-'+[guid]::NewGuid().ToString('N'))}
  Move-Item -LiteralPath (Join-Path $stageDir $folder) -Destination $dest
  }
- foreach($item in @('engine.zip','ru.zip','index.json')){ $tmp=Join-Path $stageDir $item; if(Test-Path -LiteralPath $tmp){Remove-Item -LiteralPath $tmp} }
+ foreach($item in @('engine.zip','en.zip','ru.zip','index.json')){ $tmp=Join-Path $stageDir $item; if(Test-Path -LiteralPath $tmp){Remove-Item -LiteralPath $tmp} }
  'OK'
 } catch {
  [Console]::Error.WriteLine($stage+'|'+$_.Exception.Message)

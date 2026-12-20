@@ -20,7 +20,7 @@ impl Drop for Preferences {
 fn off_words(t: &str) -> bool {
     matches!(
         norm(t).as_str(),
-        "выключимикрофон"
+        "mutemicrophone" | "turnoffmicrophone" | "stoplistening" | "выключимикрофон"
             | "выключитьмикрофон"
             | "отключимикрофон"
             | "стопмикрофон"

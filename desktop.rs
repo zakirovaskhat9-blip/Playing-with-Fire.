@@ -15,6 +15,12 @@ fn norm(t: &str) -> String {
 fn alias(t: &str) -> String {
     let s = norm(t);
     match s.as_str() {
+        "notepad" => "блокнот",
+        "calculator" => "калькулятор",
+        "browser" => "браузер",
+        "fileexplorer" => "файлы",
+        "settings" => "параметры",
+        "edge" => "microsoftedge",
         "телеграм" | "телега" | "телеграмм" | "telegramdesktop" => {
             "telegram"
         }
@@ -256,6 +262,8 @@ fn direct(q: &str, apps: &[DesktopApp]) -> Option<Vec<u8>> {
     let mut s = t.as_str();
     for w in [
         "пожалуйста ",
+        "open ",
+        "launch ",
         "открой ",
         "открыть ",
         "откройте ",
@@ -354,6 +362,8 @@ fn is_launch(q: &str) -> bool {
     let t = q.trim().to_lowercase();
     let t = t.strip_prefix("пожалуйста ").unwrap_or(&t);
     [
+        "open ",
+        "launch ",
         "открой ",
         "откройте ",
         "запусти ",

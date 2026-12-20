@@ -71,7 +71,7 @@ jobs:
           path: ${{ runner.temp }}/pwf/dist/
           if-no-files-found: error
           retention-days: 30
-      - name: Bundle and test Russian speech offline
+      - name: Bundle and test Russian and English speech offline
         id: speech
         continue-on-error: true
         working-directory: ${{ runner.os == 'Windows' && format('{0}/pwf', runner.temp) || github.workspace }}
@@ -129,6 +129,10 @@ jobs:
           $dir = "$env:RUNNER_TEMP\install-test"
           $p = Start-Process .\release\PlayingWithFire-Setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=$dir" -Wait -PassThru -WindowStyle Hidden
           if ($p.ExitCode -ne 0) { throw "Install failed: $($p.ExitCode)" }
+          if (Test-Path dist/speech) {
+            $test = Start-Process "$dir\PlayingWithFire.exe" -ArgumentList '--check-voice' -WorkingDirectory $env:RUNNER_TEMP -Wait -PassThru -WindowStyle Hidden
+            if ($test.ExitCode) { throw "Installed voice test failed" }
+          }
           if ((Get-FileHash "$dir\PlayingWithFire.exe").Hash -ne (Get-FileHash dist/PlayingWithFire.exe).Hash) { throw 'Installed file mismatch' }
       - name: Publish Windows EXE files
         if: runner.os == 'Windows' && github.ref == 'refs/heads/main'
@@ -142,7 +146,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'Cannot check main' }
           if ($head -ne $env:GITHUB_SHA) { Write-Host 'Superseded build'; exit 0 }
           $tag = "windows-$env:GITHUB_RUN_NUMBER-$env:GITHUB_RUN_ATTEMPT"
-          $note = if (Test-Path dist/speech) { 'Русская речь Vosk встроена.' } else { 'Vosk устанавливается отдельно.' }
+          $note = if (Test-Path dist/speech) { 'Встроено распознавание речи Vosk: русский + English.' } else { 'Vosk устанавливается отдельно.' }
           gh release create $tag release/PlayingWithFire-Setup.exe dist/PlayingWithFire.exe -R $repo --target $env:GITHUB_SHA --latest --title "Playing with Fire | Windows x64 #$env:GITHUB_RUN_NUMBER" --notes "Windows 10/11 x64. Установщик — PlayingWithFire-Setup.exe. $note"
           if ($LASTEXITCODE) { throw 'Release failed' }
           $assets = gh api "repos/$repo/releases/latest" --jq '.assets[].browser_download_url'
