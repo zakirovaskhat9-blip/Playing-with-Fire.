@@ -6,6 +6,25 @@ on:
 permissions:
   contents: write
 jobs:
+  samples:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Generate bilingual audio fixtures
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y espeak-ng sox
+          mkdir samples
+          espeak-ng -v ru -s 135 -w ru.wav 'Открой пожалуйста калькулятор и блокнот'
+          espeak-ng -v en-us -s 140 -w en.wav 'Please open the calculator and the browser'
+          for lang in ru en; do
+            sox "$lang.wav" -r 16000 -c 1 -b 16 -e signed-integer -L -t raw "samples/$lang.pcm" pad 0.25 0.4
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: speech-samples
+          path: samples/
   desktop:
     strategy:
       fail-fast: false
@@ -39,6 +58,11 @@ jobs:
           if ($LASTEXITCODE) { throw 'git fetch failed' }
           git checkout -q --detach FETCH_HEAD
           if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'Unexpected revision' }
+      - name: Prepare offline Whisper
+        if: runner.os == 'Windows'
+        working-directory: ${{ runner.temp }}/pwf
+        shell: pwsh
+        run: ./whisper-build.ps1
       - name: Linux libraries
         if: runner.os == 'Linux'
         run: |
@@ -63,7 +87,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Path dist
           Copy-Item target/release/playing-with-fire.exe dist/PlayingWithFire.exe
-          Copy-Item Firefox,Chromium,START.txt,PlayingWithFire.ico -Destination dist -Recurse
+          Copy-Item whisper,Firefox,Chromium,START.txt,PlayingWithFire.ico -Destination dist -Recurse
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Windows'
         with:
@@ -73,7 +97,6 @@ jobs:
           retention-days: 30
       - name: Bundle and test Russian and English speech offline
         id: speech
-        continue-on-error: true
         working-directory: ${{ runner.os == 'Windows' && format('{0}/pwf', runner.temp) || github.workspace }}
         if: runner.os == 'Windows'
         shell: pwsh
@@ -89,6 +112,11 @@ jobs:
           Get-Content "$env:RUNNER_TEMP/voice.log" -Encoding UTF8
           if ($process.ExitCode -ne 0) { throw "Vosk check failed with exit code $($process.ExitCode)" }
           Move-Item -LiteralPath speech -Destination ../dist/speech
+      - uses: actions/download-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: speech-samples
+          path: ${{ runner.temp }}/pwf/samples
       - name: Build and verify Windows installer
         if: runner.os == 'Windows' && github.ref == 'refs/heads/main'
         working-directory: ${{ runner.temp }}/pwf
@@ -134,6 +162,14 @@ jobs:
             $test = Start-Process "$dir\PlayingWithFire.exe" -ArgumentList '--check-voice' -WorkingDirectory $env:RUNNER_TEMP -Wait -PassThru -WindowStyle Hidden
             if ($test.ExitCode) { throw "Installed voice test failed" }
           }
+          foreach ($lang in 'ru','en') {
+            $inputFile = (Resolve-Path "samples/$lang.pcm").Path
+            $p = Start-Process "$dir\PlayingWithFire.exe" -ArgumentList "--check-pcm",$inputFile -WorkingDirectory $env:RUNNER_TEMP -Wait -PassThru -WindowStyle Hidden
+            if ($p.ExitCode) { throw "Whisper test failed: $lang" }
+            $line = Get-Content "$dir/speech-test.txt" -Raw -Encoding utf8
+            Write-Host "Transcript $lang = $line"
+            if (($lang -eq 'ru' -and $line -notmatch 'калькулятор|блокнот') -or ($lang -eq 'en' -and $line -notmatch 'calculator|browser')) { throw "Unexpected transcript $lang" }
+          }
           if ((Get-FileHash "$dir\PlayingWithFire.exe").Hash -ne (Get-FileHash dist/PlayingWithFire.exe).Hash) { throw 'Installed file mismatch' }
       - name: Publish Windows EXE files
         if: runner.os == 'Windows' && github.ref == 'refs/heads/main'
@@ -147,7 +183,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'Cannot check main' }
           if ($head -ne $env:GITHUB_SHA) { Write-Host 'Superseded build'; exit 0 }
           $tag = "windows-$env:GITHUB_RUN_NUMBER-$env:GITHUB_RUN_ATTEMPT"
-          $note = if (Test-Path dist/speech) { 'Встроено распознавание речи Vosk: русский + English.' } else { 'Vosk устанавливается отдельно.' }
+          $note = if (Test-Path dist/speech) { 'Whisper Small + Vosk • русский и английский.' } else { 'Vosk устанавливается отдельно.' }
           gh release create $tag release/PlayingWithFire-Setup.exe dist/PlayingWithFire.exe -R $repo --target $env:GITHUB_SHA --latest --title "Playing with Fire | Windows x64 #$env:GITHUB_RUN_NUMBER" --notes "Windows 10/11 x64. Установщик — PlayingWithFire-Setup.exe. $note"
           if ($LASTEXITCODE) { throw 'Release failed' }
           $assets = gh api "repos/$repo/releases/latest" --jq '.assets[].browser_download_url'

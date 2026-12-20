@@ -174,6 +174,15 @@ fn main() -> eframe::Result {
     #[cfg(not(windows))]
     let _ = std::env::set_current_dir(root());
     #[cfg(windows)]
+    if std::env::args().nth(1).as_deref() == Some("--check-pcm") {
+        let input = std::env::args_os().nth(2).expect("PCM fixture");
+        let bytes = fs::read(input).expect("read PCM");
+        let samples = bytes.chunks_exact(2).map(|p| i16::from_le_bytes([p[0],p[1]])).collect::<Vec<_>>();
+        let result = speech::whisper(&samples).expect("Whisper transcription");
+        fs::write(root().join("speech-test.txt"),result).expect("write test result");
+        return Ok(());
+    }
+    #[cfg(windows)]
     if std::env::args().nth(1).as_deref() == Some("--check-voice") {
         if let Err(e) = speech::check() {
             eprintln!("{e}");

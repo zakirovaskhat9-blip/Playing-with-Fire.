@@ -181,8 +181,79 @@ mod speech {
         if background && stop.load(Ordering::SeqCst) {
             return Err("Выключено".into());
         }
+        if !background && whisper_ready() {
+            if let Ok(text) = whisper(&pcm) { return Ok(text); }
+        }
         run_pcm(&pcm)
     }
+
+    pub fn whisper_ready() -> bool {
+        let d = root().join("whisper");
+        d.join("whisper-cli.exe").is_file() && d.join("model.bin").is_file()
+    }
+    fn wav(pcm: &[i16]) -> Result<Vec<u8>, String> {
+        if pcm.len() < 3200 || pcm.len() > 16000 * 30 { return Err("Проверьте длину записи".into()); }
+        let mean = pcm.iter().map(|&x| x as i64).sum::<i64>() as f32 / pcm.len() as f32;
+        let mut energy = 0.0_f32;
+        let mut peak = 0.0_f32;
+        for &x in pcm {
+            let v = x as f32 - mean;
+            energy += v*v;
+            peak = peak.max(v.abs());
+        }
+        if peak < 70.0 || (energy / pcm.len() as f32).sqrt() < 12.0 {
+            return Err("Слишком тихо. Проверьте микрофон.".into());
+        }
+        let gain = (27000.0 / peak).clamp(0.75, 8.0);
+        let len = (pcm.len() * 2) as u32;
+        let mut b = b"RIFF".to_vec();
+        b.extend((len + 36).to_le_bytes());
+        b.extend(b"WAVEfmt ");
+        b.extend(16u32.to_le_bytes());
+        b.extend([1,0,1,0]);
+        b.extend(16000u32.to_le_bytes());
+        b.extend(32000u32.to_le_bytes());
+        b.extend([2,0,16,0]);
+        b.extend(b"data");
+        b.extend(len.to_le_bytes());
+        for &x in pcm { b.extend((((x as f32 - mean)*gain) as i16).to_le_bytes()); }
+        Ok(b)
+    }
+    pub fn whisper(pcm: &[i16]) -> Result<String, String> {
+        use std::{io::Write, process::Stdio};
+        let audio = wav(pcm)?;
+        let d = root().join("whisper");
+        let mut child = quiet(d.join("whisper-cli.exe").to_str().ok_or("Путь к Whisper")?)
+            .current_dir(&d)
+            .args(["-m","model.bin","-l","auto","-t","4","-nt","-np","-f","-"])
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
+            .spawn().map_err(error)?;
+        let sent = child.stdin.take().ok_or("Нет канала звука")?.write_all(&audio);
+        let start = std::time::Instant::now();
+        while child.try_wait().map_err(error)?.is_none() {
+            if start.elapsed() > Duration::from_secs(90) {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("Whisper не ответил".into());
+            }
+            std::thread::sleep(Duration::from_millis(40));
+        }
+        let out = child.wait_with_output().map_err(error)?;
+        sent.map_err(error)?;
+        if !out.status.success() { return Err("Не удалось запустить Whisper".into()); }
+        let text = String::from_utf8_lossy(&out.stdout).split_whitespace().collect::<Vec<_>>().join(" ");
+        if text.is_empty() || text.starts_with('[') { return Err("Не разобрал речь".into()); }
+        Ok(text)
+    }
+    #[test]
+    fn speech_levels() {
+        assert!(wav(&[100;16000]).is_err());
+        let w = wav(&[100,-100].repeat(8000)).unwrap();
+        assert_eq!(&w[0..4],b"RIFF");
+        assert_eq!(w.len(),32044);
+        assert_eq!(&w[44..46],&800i16.to_le_bytes());
+    }
+
     pub fn check() -> Result<(), String> {
         if !ready() {
             return Err("Missing Vosk files".into());
