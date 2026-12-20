@@ -100,6 +100,11 @@ impl App {
                     if ui.button("Подключить через код").clicked() {
                         self.pick = 0;
                         self.open_settings(0);
+                        let link = self.link.lock().unwrap();
+                        if link.tab.is_empty() && !link.code.is_empty() {
+                            ui.ctx().copy_text(link.code.clone());
+                            self.status = "Код скопирован • вставьте в расширение (Ctrl+V)".into();
+                        }
                         ui.close()
                     }
                 });
@@ -122,11 +127,12 @@ ui.label("Откройте отдельный чат в браузере и ус
 let mut link=self.link.lock().unwrap();
 if link.online(){ui.label(format!("Подключено • {}",link.tab));}else if link.tab.is_empty(){
 ui.horizontal_wrapped(|ui|{
-ui.monospace(&link.code);
+if ui.button(RichText::new(&link.code).monospace()).on_hover_text("Скопировать код").clicked(){ctx.copy_text(link.code.clone());self.status="Код скопирован".into()}
 if ui.button("Скопировать код").clicked(){ctx.copy_text(link.code.clone());self.status="Код скопирован".into()}
 });
 }else{ui.label("Вкладка не отвечает. Сбросьте подключение и повторите.");}
-if ui.add_enabled(ready,egui::Button::new("Новый код")).clicked(){link.reset()}
+if ui.add_enabled(ready,egui::Button::new("Новый код")).clicked(){link.reset();ctx.copy_text(link.code.clone());self.status="Код скопирован • вставьте в расширение (Ctrl+V)".into()}
+if link.tab.is_empty() && self.status.starts_with("Код скопирован"){ui.weak("Скопировано • Ctrl+V в расширении");}
 drop(link);
 ui.horizontal_wrapped(|ui|{ui.hyperlink_to("ChatGPT","https://chatgpt.com/");ui.hyperlink_to("Gemini","https://gemini.google.com/app");ui.hyperlink_to("DeepSeek","https://chat.deepseek.com/");});
 ui.separator();ui.strong("Приложение ChatGPT");ui.label("Выберите его в списке источников. Запрос скопируется. Вставьте его в ChatGPT и верните ответ в это окно. Автоматический обмен доступен через расширение браузера.");

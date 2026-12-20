@@ -202,7 +202,17 @@ fn message(ui: &mut egui::Ui, light: bool, who: &str, t: &str) {
                     ui.set_max_width(w - 32.);
                     ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                         ui.spacing_mut().item_spacing.y = 6.;
-                        ui.label(RichText::new(who).size(13.).strong().color(accent));
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(RichText::new(who).size(13.).strong().color(accent));
+                            if ui.small_button("Копировать").clicked() {
+                                ui.ctx().copy_text(t.to_owned());
+                            }
+                            for (i, code) in code_blocks(t).enumerate() {
+                                if ui.small_button(format!("Код {}", i + 1)).on_hover_text("Скопировать только код").clicked() {
+                                    ui.ctx().copy_text(code.to_owned());
+                                }
+                            }
+                        });
                         ui.add(
                             egui::Label::new(RichText::new(t).size(16.).color(fg))
                                 .wrap()
@@ -212,4 +222,16 @@ fn message(ui: &mut egui::Ui, light: bool, who: &str, t: &str) {
                 });
         },
     );
+}
+
+fn code_blocks(text: &str) -> impl Iterator<Item = &str> {
+    text.split("```").skip(1).step_by(2).filter_map(|block| {
+        let body = block.split_once('\n')?.1.trim_end_matches(['\r','\n']);
+        (!body.is_empty()).then_some(body)
+    })
+}
+#[test]
+fn copies_code_without_fences() {
+    let t = "Пример\n```rust\n  foo();\n```\nи\n```\r\nbar\r\n```";
+    assert_eq!(code_blocks(t).collect::<Vec<_>>(), vec!["  foo();", "bar"]);
 }

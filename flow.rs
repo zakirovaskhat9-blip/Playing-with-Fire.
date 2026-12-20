@@ -223,6 +223,11 @@ impl App {
             .id_salt("batch")
             .max_height(145.)
             .show(ui, |ui| {
+                if ui.small_button("Копировать код плана").clicked() {
+                    let lines = self.flow.packets.iter().map(|b| bits(b)).collect::<Vec<_>>();
+                    ui.ctx().copy_text(lines.join("\n"));
+                    self.status = "Код плана скопирован".into();
+                }
                 for (i, (name, _)) in self.list.iter().enumerate() {
                     let s = bits(&self.flow.packets[i]);
                     ui.label(format!(
