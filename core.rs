@@ -1,3 +1,4 @@
+include!("minecraft.rs");
 use std::{
     hash::{BuildHasher, Hasher},
     io::BufReader,
@@ -383,6 +384,12 @@ impl App {
         self.flow.due = None;
         self.flow.running = false;
         self.chats[self.idx].messages.push(("Вы".into(), q.clone()));
+        if let Some(game) = minecraft_request(&q) {
+            let reply = minecraft_answer(&game).unwrap_or_else(||
+                "Нет свежих координат. Войдите в мир с модом Playing with Fire для Fabric 1.21.1, нажмите F8 и оставьте игру активной.".into());
+            self.chats[self.idx].messages.push(("Minecraft".into(),reply));
+            return;
+        }
         if self.mode == 1 && deletion_request(&q) {
             self.flow.display = true;
             self.open_settings(3);
@@ -505,7 +512,7 @@ impl App {
                     }
                     self.q = t;
                     self.status = "Проверьте текст и нажмите Отправить".into();
-                    if action_intent(&self.q) && !deletion_request(&self.q) && self.list.is_empty() {
+                    if (minecraft_request(&self.q).is_some() || action_intent(&self.q)) && !deletion_request(&self.q) && self.list.is_empty() {
                         self.submit()
                     }
                 }

@@ -1,0 +1,38 @@
+name: Minecraft Java companion
+on:
+  push:
+    branches: [main]
+    paths: ['minecraft/**', '.github/workflows/minecraft.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  fabric:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - name: Compile Fabric companion
+        working-directory: minecraft
+        run: |
+          gradle --no-daemon build
+          cp build/libs/PlayingWithFire-Minecraft-1.0.0.jar ../PlayingWithFire-Fabric-1.21.1.jar
+          jar tf ../PlayingWithFire-Fabric-1.21.1.jar | grep 'pwf/Coordinates.class'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PlayingWithFire-Fabric-1.21.1
+          path: PlayingWithFire-Fabric-1.21.1.jar
+      - name: Publish mod
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "fabric-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT" PlayingWithFire-Fabric-1.21.1.jar --target "$GITHUB_SHA" --prerelease --title "Minecraft Java 1.21.1 • Fabric" --notes "Fabric Loader 0.16.10+, Fabric API, Java 21. Положите JAR в mods. F8 включает и выключает передачу координат в Playing with Fire на этом ПК. На серверах используйте только с разрешения."
