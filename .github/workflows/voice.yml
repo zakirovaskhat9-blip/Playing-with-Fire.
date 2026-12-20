@@ -47,6 +47,8 @@ jobs:
         working-directory: ${{ runner.temp }}/pwf
         shell: pwsh
         run: |
+          $tool = Get-ChildItem 'C:\Program Files\Microsoft Visual Studio\*\*\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe' | Select-Object -Last 1
+          if ($tool) { foreach ($lib in Get-ChildItem speech/vosk/*.dll) { & $tool.FullName /DEPENDENTS $lib.FullName } }
           $probe = @"
           #![allow(dead_code)]
           use std::{io,fs,path::{Path,PathBuf},sync::Arc,time::Duration,process::Command};
@@ -62,6 +64,7 @@ jobs:
           Set-Content -Path probe.rs -Value $probe -Encoding utf8
           rustc --edition 2021 probe.rs -o probe.exe
           if ($LASTEXITCODE) {throw 'Probe failed to compile'}
+          $env:PATH = "$PWD\speech\vosk;$env:PATH"
           & ./probe.exe
           if ($LASTEXITCODE) {throw "Vosk error $LASTEXITCODE" }
       - uses: actions/upload-artifact@v4
